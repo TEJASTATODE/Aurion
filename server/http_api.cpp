@@ -171,8 +171,8 @@ void register_routes(httplib::Server& svr, CollectionManager& m) {
 
     // A friendly answer for someone who opens the server in a browser.
     svr.Get("/", guarded([](const auto&, auto& res) {
-        reply(res, 200, {{"name", "AuraDB"}, {"version", "0.1.0"},
-                         {"docs", "https://github.com/TEJASTATODE/AuraDB#api-at-a-glance"},
+        reply(res, 200, {{"name", "Aurion"}, {"version", "0.2.0"},
+                         {"docs", "https://github.com/TEJASTATODE/Aurion#api-at-a-glance"},
                          {"endpoints", {"GET /health", "GET /collections", "PUT /collections/{name}",
                                         "GET /collections/{name}", "DELETE /collections/{name}",
                                         "POST /collections/{name}/vectors", "GET /collections/{name}/vectors/{id}",

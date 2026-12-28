@@ -1,10 +1,10 @@
-"""AuraDB quickstart: python examples/quickstart.py"""
+"""Aurion quickstart: python examples/quickstart.py"""
 import numpy as np
 
-import auradb
+import aurion
 
 rng = np.random.default_rng(0)
-db = auradb.Database("./quickstart_db", dim=64, metric="cosine")
+db = aurion.Database("./quickstart_db", dim=64, metric="cosine")
 
 # 10,000 products with metadata, added with one disk sync.
 vectors = rng.normal(size=(10_000, 64)).astype(np.float32)

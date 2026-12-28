@@ -11,7 +11,7 @@ class Server;
 
 namespace aura {
 
-// ---- JSON <-> AuraDB types (same rules as the Python package) ----
+// ---- JSON <-> Aurion types (same rules as the Python package) ----
 // Metadata values: bool, integer, float or string. Anything else is an error.
 // Filters: MongoDB style, e.g. {"category": "shoes", "price": {"$lt": 100}}
 //   operators: $eq $ne $lt $lte $gt $gte $in $exists, and $and $or $not.

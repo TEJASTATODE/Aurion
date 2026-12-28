@@ -1,8 +1,8 @@
-// Python bindings (Step 7B): `import auradb`.
+// Python bindings (Step 7B): `import aurion`.
 //
 // A thin layer over aura::Database. It converts Python values (lists, NumPy
 // arrays, dicts) into C++ ones and releases the GIL during heavy work, so
-// other Python threads keep running while AuraDB searches or builds.
+// other Python threads keep running while Aurion searches or builds.
 
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
@@ -125,8 +125,8 @@ py::list to_results(const std::vector<SearchResult>& results) {
 
 }  // namespace
 
-PYBIND11_MODULE(auradb, m) {
-    m.doc() = "AuraDB: a self-tuning vector database in C++";
+PYBIND11_MODULE(aurion, m) {
+    m.doc() = "Aurion: a self-tuning vector database in C++";
     m.attr("__version__") = "0.1.0";
 
     py::class_<Database>(m, "Database", "A durable vector collection stored in one directory.")
@@ -198,7 +198,7 @@ PYBIND11_MODULE(auradb, m) {
              py::arg("query"), py::arg("k") = 10, py::arg("ef") = py::none(),
              py::arg("target_recall") = py::none(), py::arg("filter") = py::none(),
              "Returns [(id, distance), ...], closest first. Smaller distance = more similar.\n"
-             "By default AuraDB tunes itself to find >= 95% of the true neighbours\n"
+             "By default Aurion tunes itself to find >= 95% of the true neighbours\n"
              "(target_recall=0.95). Pass target_recall to choose, or ef to set the effort by hand.")
         .def("tuning_report",
              [](const Database& db, double target_recall) {
@@ -236,6 +236,6 @@ PYBIND11_MODULE(auradb, m) {
         .def_property_readonly("path", &Database::dir)
         .def("__len__", &Database::size)
         .def("__repr__", [](const Database& db) {
-            return "<auradb.Database '" + db.dir() + "' with " + std::to_string(db.size()) + " vectors>";
+            return "<aurion.Database '" + db.dir() + "' with " + std::to_string(db.size()) + " vectors>";
         });
 }

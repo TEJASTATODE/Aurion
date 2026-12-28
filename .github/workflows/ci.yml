@@ -9,7 +9,7 @@ jobs:
   build-and-test:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y ninja-build libgtest-dev libbenchmark-dev
       - name: Build (Release)
@@ -31,7 +31,7 @@ jobs:
             tests: "Segments*:Sq8*:Filter*:Tuner*:Server*:Database*"
     name: sanitizers (${{ matrix.name }})
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y ninja-build libgtest-dev libbenchmark-dev
       - name: Allow ThreadSanitizer on newer kernels
@@ -49,7 +49,7 @@ jobs:
   python:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -61,14 +61,14 @@ jobs:
   docker:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build image
-        run: docker build -t auradb .
+        run: docker build -t aurion .
       - name: Smoke test
         run: |
-          docker run -d -p 8080:8080 --name auradb auradb
+          docker run -d -p 8080:8080 --name aurion aurion
           for i in $(seq 1 30); do curl -sf localhost:8080/health && break; sleep 1; done
           curl -sf -X PUT localhost:8080/collections/ci -d '{"dim": 2}'
           curl -sf -X POST localhost:8080/collections/ci/vectors -d '{"vectors": [{"id": 1, "values": [1, 0]}]}'
           curl -sf -X POST localhost:8080/collections/ci/search -d '{"vector": [1, 0], "k": 1}' | grep -q '"id":1'
-          docker stop auradb
+          docker stop aurion

@@ -1,5 +1,5 @@
 // Runs exact search on an ANN benchmark dataset (e.g. SIFT1M) and reports
-// recall, latency, throughput and memory: AuraDB's headline numbers.
+// recall, latency, throughput and memory: Aurion's headline numbers.
 //
 // Usage: eval_sift <base.fvecs> <query.fvecs> <groundtruth.ivecs>
 //                  [num_queries=100] [k=10] [threads=0 (all)]
@@ -88,7 +88,7 @@ int main(int argc, char** argv) {
         const auto batch = index.search_batch(queries.data, queries.rows, k, pool);
         const double batch_ms = ms_since(t0);
 
-        std::printf("\n=== AuraDB FlatIndex (exact, kernels: %s) ===\n", aura::distance_kernels().name);
+        std::printf("\n=== Aurion FlatIndex (exact, kernels: %s) ===\n", aura::distance_kernels().name);
         auto line = [](const std::string& label, const std::string& value) {
             std::printf("%-22s: %s\n", label.c_str(), value.c_str());
         };

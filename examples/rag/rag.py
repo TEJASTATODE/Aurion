@@ -1,7 +1,7 @@
-"""AuraDB RAG demo (Step 8B): semantic search over your own documents.
+"""Aurion RAG demo (Step 8B): semantic search over your own documents.
 
     python examples/rag/rag.py ingest docs/ README.md      # chunk, embed, store
-    python examples/rag/rag.py ask "how does AuraDB survive a crash?"
+    python examples/rag/rag.py ask "how does Aurion survive a crash?"
     python examples/rag/rag.py ask "what is SQ8?" --source ARCHITECTURE.md
     python examples/rag/rag.py serve                        # web page on http://localhost:8000
 
@@ -28,7 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
-import auradb
+import aurion
 
 DEFAULT_DB = "./rag_db"
 TEXT_SUFFIXES = {".md", ".txt", ".rst"}
@@ -121,7 +121,7 @@ def find_files(paths: list[str]) -> list[Path]:
 # ----------------------------------------------------------------- the store
 
 class RagStore:
-    """Passages in an AuraDB collection: vector = embedding of the passage;
+    """Passages in an Aurion collection: vector = embedding of the passage;
     metadata = {source, chunk, text}. A small config file remembers which
     embedder built the collection, so questions are embedded the same way."""
 
@@ -135,7 +135,7 @@ class RagStore:
                          f"use that, or a new --db")
             embedder = config["embedder"]
         self.embedder = make_embedder(embedder or "fastembed")
-        self.db = auradb.Database(str(self.path / "vectors"), dim=self.embedder.dim, metric="cosine",
+        self.db = aurion.Database(str(self.path / "vectors"), dim=self.embedder.dim, metric="cosine",
                                   sync_every_write=False)
         self.config_file = config_file
         self.config = json.loads(config_file.read_text()) if config_file.exists() else \
@@ -186,7 +186,7 @@ def build_prompt(question: str, passages: list[dict]) -> str:
 
 # ----------------------------------------------------------------- web page
 
-PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>AuraDB RAG demo</title>
+PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Aurion RAG demo</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
  body{font-family:system-ui,sans-serif;max-width:780px;margin:40px auto;padding:0 16px;color:#222;line-height:1.55}
@@ -196,7 +196,7 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>AuraDB RAG dem
  .hit{border:1px solid #e4e4e4;border-radius:10px;padding:12px 14px;margin:10px 0}
  .meta{font-size:13px;color:#666;margin-bottom:6px} .muted{color:#777;font-size:14px}
 </style></head><body>
-<h1>AuraDB RAG demo</h1>
+<h1>Aurion RAG demo</h1>
 <p class="muted">Semantic search over your documents. Embedder: <b>__EMBEDDER__</b> &middot;
 __COUNT__ passages &middot; self-tuned to 95% recall.</p>
 <form id="f"><input id="q" placeholder="Ask a question..." autofocus>
@@ -247,7 +247,7 @@ def serve(store: RagStore, port: int) -> None:
         def log_message(self, *args):  # keep the terminal quiet
             pass
 
-    print(f"AuraDB RAG demo on http://localhost:{port}  (Ctrl+C to stop)")
+    print(f"Aurion RAG demo on http://localhost:{port}  (Ctrl+C to stop)")
     try:
         ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
     except KeyboardInterrupt:
@@ -257,7 +257,7 @@ def serve(store: RagStore, port: int) -> None:
 # ----------------------------------------------------------------- command line
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="AuraDB RAG demo")
+    parser = argparse.ArgumentParser(description="Aurion RAG demo")
     parser.add_argument("--db", default=DEFAULT_DB, help="where the collection lives")
     parser.add_argument("--embedder", choices=["fastembed", "hash"], default=None,
                         help="default: fastembed (or whatever built --db)")

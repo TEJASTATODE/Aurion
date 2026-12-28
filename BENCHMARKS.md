@@ -1,6 +1,6 @@
-# AuraDB benchmarks
+# Aurion benchmarks
 
-All numbers below were measured on one laptop. They show where AuraDB stands;
+All numbers below were measured on one laptop. They show where Aurion stands;
 they are not a universal ranking. Run the commands below on your own hardware.
 
 **Machine:** Intel Core i5-13450HX (10 cores / 16 threads, AVX2 + FMA, no
@@ -36,7 +36,7 @@ with the same parameters and dataset (`benchmarks/compare_hnswlib.py`).
 | | Recall@10 | Throughput |
 |---|---|---|
 | hnswlib | baseline | baseline |
-| AuraDB | within 0.2% | **about 15–20% higher** |
+| Aurion | within 0.2% | **about 15–20% higher** |
 
 Where the difference comes from: a contiguous, 64-byte-aligned vector layout;
 a flat layer-0 link array; AVX2 kernels with runtime dispatch; prefetching the

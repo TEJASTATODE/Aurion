@@ -125,7 +125,7 @@ TEST(Tuner, SearchTargetMeetsTheRequestedRecall) {
 }
 
 // Queries unlike the stored vectors (here: from other clusters) are harder.
-// After seeing enough of them, AuraDB re-measures with them and meets the target.
+// After seeing enough of them, Aurion re-measures with them and meets the target.
 TEST(Tuner, LearnsFromRealQueries) {
     const std::size_t dim = 32, n = 6000;
     const auto data = clustered(n, dim, 2);

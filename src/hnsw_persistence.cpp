@@ -22,7 +22,7 @@
 // memory, a loaded index uses them IN PLACE: no copying, no reading up front.
 //
 // Every loader checks every field before trusting it: a corrupted file must
-// never crash AuraDB or produce a graph pointing at nodes that don't exist.
+// never crash Aurion or produce a graph pointing at nodes that don't exist.
 
 #include <array>
 #include <cmath>
@@ -241,7 +241,7 @@ std::unique_ptr<HnswIndex> HnswIndex::load(const std::string& path, LoadOptions 
     auto file = MappedFile::open(path);
     if (file->size() < sizeof(kMagic) + sizeof(std::uint32_t) ||
         read_at<std::array<char, 8>>(*file, 0) != kMagic) {
-        corrupt(path, "wrong magic bytes (not an AuraDB HNSW file)");
+        corrupt(path, "wrong magic bytes (not an Aurion HNSW file)");
     }
     // The version field decides which reader understands this file.
     const auto version = read_at<std::uint32_t>(*file, sizeof(kMagic));

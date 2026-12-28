@@ -1,6 +1,6 @@
-# AuraDB server image (Step 7C)
-#   docker build -t auradb .
-#   docker run -d -p 8080:8080 -v auradb-data:/data --name auradb auradb
+# Aurion server image (Step 7C)
+#   docker build -t aurion .
+#   docker run -d -p 8080:8080 -v aurion-data:/data --name aurion aurion
 #
 # Stage 1 compiles; stage 2 holds only the binary (small image, no compilers).
 # No -march=native: AVX2 is detected at runtime, so the image runs on any x86-64 CPU.

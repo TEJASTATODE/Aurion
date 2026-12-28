@@ -1,14 +1,17 @@
-# AuraDB
+# Aurion
 
 **A self-tuning vector database: you set the accuracy you want, not index parameters.**
 Fast and light enough for a laptop, durable enough to trust. Written from scratch in modern C++.
 
-[![CI](https://github.com/TEJASTATODE/AuraDB/actions/workflows/ci.yml/badge.svg)](https://github.com/TEJASTATODE/AuraDB/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/aurion.svg)](https://pypi.org/project/aurion/)
+[![CI](https://github.com/TEJASTATODE/Aurion/actions/workflows/ci.yml/badge.svg)](https://github.com/TEJASTATODE/Aurion/actions/workflows/ci.yml)
+
+*Formerly AuraDB. Version 0.1.0 was published as `aura-tej`; from 0.2.0 it is `pip install aurion`.*
 
 ```python
-import auradb
+import aurion
 
-db = auradb.Database("./products", dim=384, metric="cosine")
+db = aurion.Database("./products", dim=384, metric="cosine")
 db.add(1, embedding, {"category": "shoes", "price": 49})
 
 db.search(query, k=10)                                   # tunes itself to 95% recall
@@ -16,10 +19,10 @@ db.search(query, k=10, target_recall=0.99)               # ask for more accuracy
 db.search(query, k=10, filter={"price": {"$lt": 100}})   # with metadata filters
 ```
 
-## Why AuraDB
+## Why Aurion
 
 - **Self-tuning accuracy.** Most vector databases ask you to tune graph
-  parameters (`ef`) that trade speed for accuracy. AuraDB measures each part of
+  parameters (`ef`) that trade speed for accuracy. Aurion measures each part of
   its index against exact search, **learns from your real queries**, and picks
   the cheapest setting that meets your `target_recall`.
 - **Fast.** Hand-written AVX2 kernels and a cache-friendly HNSW graph: recall
@@ -40,24 +43,24 @@ db.search(query, k=10, filter={"price": {"$lt": 100}})   # with metadata filters
 ### Python
 
 ```bash
-pip install aura-tej
+pip install aurion
 ```
 
 ```python
 import numpy as np
-import auradb
+import aurion
 
-db = auradb.Database("./mydb", dim=384)
+db = aurion.Database("./mydb", dim=384)
 db.add(1, np.random.rand(384).astype("float32"), {"source": "handbook"})
 print(db.search(np.random.rand(384).astype("float32"), k=5))  # target_recall 0.95 by default
 ```
 
-The package is `aura-tej` on PyPI; the module you import is `auradb`. Ready-made wheels: Linux x86_64 and arm64, Python 3.9 to 3.13. Elsewhere (macOS) pip builds from source, which needs a C++20 compiler and CMake. On Windows, use WSL.
+Ready-made wheels: Linux x86_64 and arm64, Python 3.9 to 3.13. Elsewhere (macOS) pip builds from source, which needs a C++20 compiler and CMake. On Windows, use WSL.
 
 From a clone:
 
 ```bash
-git clone https://github.com/TEJASTATODE/AuraDB && cd AuraDB
+git clone https://github.com/TEJASTATODE/Aurion && cd Aurion
 python3 -m venv .venv && source .venv/bin/activate
 pip install .
 python examples/quickstart.py
@@ -81,8 +84,8 @@ curl -X POST localhost:8080/collections/docs/search \
 ### Docker
 
 ```bash
-docker build -t auradb .
-docker run -d -p 8080:8080 -v auradb-data:/data --name auradb auradb
+docker build -t aurion .
+docker run -d -p 8080:8080 -v aurion-data:/data --name aurion aurion
 curl localhost:8080/health
 ```
 
@@ -91,7 +94,7 @@ curl localhost:8080/health
 ```bash
 pip install fastembed                                   # small CPU embedding model
 python examples/rag/rag.py ingest README.md ARCHITECTURE.md BENCHMARKS.md
-python examples/rag/rag.py ask "how does AuraDB survive a crash?"
+python examples/rag/rag.py ask "how does Aurion survive a crash?"
 python examples/rag/rag.py serve                        # web page on http://localhost:8000
 ```
 
@@ -160,7 +163,7 @@ examples/       quickstart + RAG demo    benchmarks/ micro-benchmarks, hnswlib c
 v0.1: single node, fully working and tested. Next:
 
 - [ ] ann-benchmarks submission
-- [x] PyPI wheels (`pip install aura-tej`)
+- [x] PyPI wheels (`pip install aurion`)
 - [ ] API keys and TLS for the server
 - [ ] snapshots and backups
 - [ ] 4-bit quantization and a self-tuning memory budget

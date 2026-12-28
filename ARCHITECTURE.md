@@ -1,6 +1,6 @@
-# AuraDB architecture
+# Aurion architecture
 
-This document explains how AuraDB works and **why** it is built this way.
+This document explains how Aurion works and **why** it is built this way.
 Read it top to bottom: each layer builds on the one before.
 
 - [1. The big picture](#1-the-big-picture)
@@ -52,7 +52,7 @@ Two ideas carry the whole design:
    on the side and swap them in atomically.
 
 These are the same ideas used by LSM-tree databases (LevelDB, RocksDB) and by
-production vector databases. AuraDB applies them to an approximate nearest
+production vector databases. Aurion applies them to an approximate nearest
 neighbour (ANN) index.
 
 ## 2. Engine core
@@ -74,7 +74,7 @@ the 64-bit user ids, to halve their memory.
 
 **SIMD with runtime dispatch.** `distance_avx2.cpp` holds AVX2+FMA kernels
 with four independent accumulators (to hide FMA latency). The binary is *not*
-compiled with `-march=native`. At startup AuraDB checks the CPU and picks the
+compiled with `-march=native`. At startup Aurion checks the CPU and picks the
 AVX2 or the scalar kernels, so one binary or Docker image runs on any x86-64
 machine. Measured: 59.4 → 31.4 ms per exact 1M-vector query.
 
@@ -263,7 +263,7 @@ neighbours"), not an `ef`.
 2. **Choose.** A search for target *t* uses the smallest ef whose measured
    recall is at least *t*, per segment, since bigger or harder segments need
    more. The small active segment (≤ 20,000 vectors) is searched exactly.
-3. **Learn from real queries.** AuraDB keeps the last 64 queries. Once it has
+3. **Learn from real queries.** Aurion keeps the last 64 queries. Once it has
    seen 32, each segment re-measures its curve with them. Real queries often
    don't look like stored vectors (a question's embedding is not a document's),
    and a curve measured on stored vectors over-promises. In tests with such
@@ -306,12 +306,12 @@ curve is not re-learned if your queries change later.
 
 ```mermaid
 flowchart LR
-    Py["Python: import auradb<br/>(pybind11, NumPy)"] --> DB["aura::Database"]
+    Py["Python: import aurion<br/>(pybind11, NumPy)"] --> DB["aura::Database"]
     HTTP["aura_server: REST + JSON<br/>(cpp-httplib, nlohmann/json)"] --> CM["CollectionManager<br/>name to Database"] --> DB
     Cpp["C++ library"] --> DB
 ```
 
-- **Python** (`python/auradb.cpp`): a thin pybind11 layer. It converts NumPy
+- **Python** (`python/aurion.cpp`): a thin pybind11 layer. It converts NumPy
   arrays and dicts, maps MongoDB-style filter dicts to `Filter`, and releases
   the GIL during searches and builds. It is built by `pip install .` through
   scikit-build-core.

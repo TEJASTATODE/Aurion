@@ -11,7 +11,7 @@
 namespace aura {
 
 // Accuracy-target search (Step 8A): the user asks for a RECALL ("find at least
-// 95% of the true nearest neighbours"), and AuraDB picks the search effort.
+// 95% of the true nearest neighbours"), and Aurion picks the search effort.
 //
 // HNSW's effort knob is ef: bigger = more accurate but slower. The right ef
 // depends on the data, the dimension and the index size, so instead of asking

@@ -216,7 +216,7 @@ void save_metadata_file(const std::string& path,
 std::unordered_map<VectorId, Metadata> load_metadata_file(const std::string& path) {
     FileReader in(path);
     if (in.read<std::array<char, 8>>() != kMetaMagic || in.read<std::uint32_t>() != 1) {
-        throw std::runtime_error("'" + path + "' is not an AuraDB metadata file");
+        throw std::runtime_error("'" + path + "' is not an Aurion metadata file");
     }
     const auto count = in.read<std::uint64_t>();
     if (count > in.remaining() / 12) throw std::runtime_error("'" + path + "' is damaged");

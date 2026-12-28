@@ -26,7 +26,7 @@ struct Manifest {
 Manifest read_manifest(const std::string& path) {
     FileReader in(path);
     if (in.read<std::array<char, 8>>() != kManifestMagic) {
-        throw std::runtime_error("'" + path + "' is not an AuraDB manifest");
+        throw std::runtime_error("'" + path + "' is not an Aurion manifest");
     }
     if (in.read<std::uint32_t>() != kManifestVersion) {
         throw std::runtime_error("'" + path + "' has an unsupported manifest version");

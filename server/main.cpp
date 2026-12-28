@@ -1,4 +1,4 @@
-// aura_server: AuraDB over HTTP (Step 7C).
+// aura_server: Aurion over HTTP (Step 7C).
 //
 //   aura_server [--port 8080] [--host 0.0.0.0] [--data-dir ./data] [--threads 0]
 //
@@ -63,7 +63,7 @@ int main(int argc, char** argv) {
         });
         waiter.detach();
 
-        std::printf("AuraDB server on http://%s:%d  (data: %s, %zu collections, %zu threads)\n",
+        std::printf("Aurion server on http://%s:%d  (data: %s, %zu collections, %zu threads)\n",
                     host.c_str(), port, data_dir.c_str(), collections.list().size(), threads);
         std::fflush(stdout);
         if (!svr.listen(host, port)) {

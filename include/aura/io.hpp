@@ -10,10 +10,10 @@
 
 namespace aura {
 
-// AuraDB files store numbers in little-endian order, the native order of
+// Aurion files store numbers in little-endian order, the native order of
 // x86 and ARM. On a big-endian machine this refuses to compile instead of
 // silently reading garbage.
-static_assert(std::endian::native == std::endian::little, "AuraDB files are little-endian");
+static_assert(std::endian::native == std::endian::little, "Aurion files are little-endian");
 
 // CRC-32 checksum (the same one zip and PNG use). Chainable:
 //   crc = crc32_update(0, a, n); crc = crc32_update(crc, b, m);

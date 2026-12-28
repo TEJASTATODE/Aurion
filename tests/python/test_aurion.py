@@ -4,7 +4,7 @@ import threading
 import numpy as np
 import pytest
 
-import auradb
+import aurion
 
 
 def vectors(n, dim, seed=0):
@@ -14,7 +14,7 @@ def vectors(n, dim, seed=0):
 def test_add_search_and_reopen(tmp_path):
     path = str(tmp_path / "db")
     data = vectors(500, 16)
-    db = auradb.Database(path, dim=16, sync_every_write=False, seal_threshold=200)
+    db = aurion.Database(path, dim=16, sync_every_write=False, seal_threshold=200)
     db.add_batch(list(range(500)), data)
     assert len(db) == 500
     assert db.segment_count == 2
@@ -22,20 +22,20 @@ def test_add_search_and_reopen(tmp_path):
     assert hits[0][0] == 42 and hits[0][1] == pytest.approx(0.0, abs=1e-3)
     db.sync()
     del db
-    db = auradb.Database(path)  # dim comes from the files
+    db = aurion.Database(path)  # dim comes from the files
     assert len(db) == 500
     assert db.search(data[499], k=1)[0][0] == 499
 
 
 def test_lists_work_as_vectors(tmp_path):
-    db = auradb.Database(str(tmp_path / "db"), dim=3, metric="cosine")
+    db = aurion.Database(str(tmp_path / "db"), dim=3, metric="cosine")
     db.add(7, [1.0, 0.0, 0.0])
     db.add(8, [0.0, 1.0, 0.0])
     assert db.search([2.0, 0.1, 0.0], k=1)[0][0] == 7
 
 
 def test_metadata_and_filters(tmp_path):
-    db = auradb.Database(str(tmp_path / "db"), dim=8, sync_every_write=False)
+    db = aurion.Database(str(tmp_path / "db"), dim=8, sync_every_write=False)
     data = vectors(300, 8, seed=1)
     meta = [{"cat": i % 3, "price": float(i), "name": f"item{i}", "sale": i % 2 == 0}
             for i in range(300)]
@@ -60,7 +60,7 @@ def test_metadata_and_filters(tmp_path):
 
 
 def test_remove_checkpoint_compact(tmp_path):
-    db = auradb.Database(str(tmp_path / "db"), dim=8, sync_every_write=False, seal_threshold=100)
+    db = aurion.Database(str(tmp_path / "db"), dim=8, sync_every_write=False, seal_threshold=100)
     data = vectors(400, 8, seed=2)
     db.add_batch(list(range(400)), data)
     assert db.remove(10) and not db.remove(10)
@@ -72,19 +72,19 @@ def test_remove_checkpoint_compact(tmp_path):
 
 def test_errors_are_python_exceptions(tmp_path):
     with pytest.raises(ValueError):
-        auradb.Database(str(tmp_path / "x"))  # new database without dim
-    db = auradb.Database(str(tmp_path / "db"), dim=4)
+        aurion.Database(str(tmp_path / "x"))  # new database without dim
+    db = aurion.Database(str(tmp_path / "db"), dim=4)
     with pytest.raises(ValueError):
         db.add(1, [1.0, 2.0])  # wrong dimension
     db.add(1, [1.0, 2.0, 3.0, 4.0])
     with pytest.raises(ValueError):
         db.add(1, [1.0, 2.0, 3.0, 4.0])  # duplicate id
     with pytest.raises(ValueError):
-        auradb.Database(str(tmp_path / "y"), dim=4, metric="hamming")
+        aurion.Database(str(tmp_path / "y"), dim=4, metric="hamming")
 
 
 def test_searches_run_in_parallel_threads(tmp_path):
-    db = auradb.Database(str(tmp_path / "db"), dim=16, sync_every_write=False)
+    db = aurion.Database(str(tmp_path / "db"), dim=16, sync_every_write=False)
     data = vectors(2000, 16, seed=3)
     db.add_batch(list(range(2000)), data)
     errors = []
@@ -103,7 +103,7 @@ def test_searches_run_in_parallel_threads(tmp_path):
 
 
 def test_self_tuning_search(tmp_path):
-    db = auradb.Database(str(tmp_path / "db"), dim=16, sync_every_write=False, seal_threshold=500)
+    db = aurion.Database(str(tmp_path / "db"), dim=16, sync_every_write=False, seal_threshold=500)
     data = vectors(1500, 16, seed=4)
     db.add_batch(list(range(1500)), data)
     assert db.search(data[7], k=1)[0][0] == 7                       # default: tuned to 0.95

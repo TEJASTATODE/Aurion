@@ -92,7 +92,7 @@ TEST(Server, CollectionLifecycle) {
     TestServer server(fresh_dir("aura_srv_life"));
     auto c = server.client();
     EXPECT_EQ(call(c, "GET", "/health", {}, 200)["status"], "ok");
-    EXPECT_EQ(call(c, "GET", "/", {}, 200)["name"], "AuraDB");
+    EXPECT_EQ(call(c, "GET", "/", {}, 200)["name"], "Aurion");
     const json created = call(c, "PUT", "/collections/docs", {{"dim", 4}, {"metric", "cosine"}}, 201);
     EXPECT_EQ(created["metric"], "cosine");
     EXPECT_EQ(created["size"], 0);
