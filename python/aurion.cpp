@@ -1,8 +1,4 @@
-// Python bindings (Step 7B): `import aurion`.
-//
-// A thin layer over aura::Database. It converts Python values (lists, NumPy
-// arrays, dicts) into C++ ones and releases the GIL during heavy work, so
-// other Python threads keep running while Aurion searches or builds.
+// Python bindings. The GIL is released during searches and builds.
 
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
@@ -29,7 +25,7 @@ Metric parse_metric(const std::string& name) {
 }
 
 Value to_value(const py::handle& v) {
-    // bool first: in Python, True is also an int.
+    // bool before int: Python's bool is a subclass of int.
     if (py::isinstance<py::bool_>(v)) return v.cast<bool>();
     if (py::isinstance<py::int_>(v)) return v.cast<std::int64_t>();
     if (py::isinstance<py::float_>(v)) return v.cast<double>();
@@ -55,12 +51,7 @@ py::dict from_metadata(const Metadata& m) {
     return d;
 }
 
-// MongoDB-style filters, the format most vector databases use:
-//   {"category": "shoes"}                        equal
-//   {"price": {"$lt": 100}}                      $eq $ne $lt $lte $gt $gte
-//   {"color": {"$in": ["red", "blue"]}}          $in, {"$exists": True}
-//   {"$and": [...]}, {"$or": [...]}, {"$not": {...}}
-//   several keys in one dict = all must match
+// MongoDB-style filters. Several keys in one dict must all match.
 Filter to_filter(const py::handle& obj);
 
 Filter field_condition(const std::string& field, const py::handle& cond) {
@@ -141,7 +132,7 @@ PYBIND11_MODULE(aurion, m) {
                  o.compress_segments = compress;
                  o.hnsw.M = M;
                  o.hnsw.ef_construction = ef_construction;
-                 py::gil_scoped_release release;  // opening can replay a long WAL
+                 py::gil_scoped_release release;  // may replay a long WAL
                  return Database::open(path, o);
              }),
              py::arg("path"), py::arg("dim") = 0, py::arg("metric") = "l2",

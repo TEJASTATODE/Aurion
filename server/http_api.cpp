@@ -10,8 +10,6 @@ namespace aura {
 
 using json = nlohmann::json;
 
-// ============================== JSON conversion ==============================
-
 namespace {
 
 Value value_from_json(const json& j) {
@@ -85,11 +83,8 @@ Filter filter_from_json(const json& j) {
     return parts.size() == 1 ? parts[0] : Filter::and_(std::move(parts));
 }
 
-// ============================== HTTP ==============================
-
 namespace {
 
-// An error with a specific HTTP status (404 and friends).
 struct HttpError : std::runtime_error {
     int status;
     HttpError(int s, const std::string& m) : std::runtime_error(m), status(s) {}
@@ -100,8 +95,7 @@ void reply(httplib::Response& res, int status, const json& body) {
     res.set_content(body.dump(), "application/json");
 }
 
-// Wraps a handler so that no exception ever escapes: each kind of error
-// becomes the right status code with {"error": "..."}.
+// Maps exceptions to HTTP status codes.
 template <typename F>
 httplib::Server::Handler guarded(F handler) {
     return [handler](const httplib::Request& req, httplib::Response& res) {
@@ -123,7 +117,7 @@ httplib::Server::Handler guarded(F handler) {
 
 json body_of(const httplib::Request& req) {
     if (req.body.empty()) return json::object();
-    return json::parse(req.body);  // throws json::exception -> 400
+    return json::parse(req.body);
 }
 
 std::shared_ptr<Database> collection(CollectionManager& m, const std::string& name) {
@@ -169,7 +163,6 @@ void register_routes(httplib::Server& svr, CollectionManager& m) {
 
     svr.Get("/health", guarded([](const auto&, auto& res) { reply(res, 200, {{"status", "ok"}}); }));
 
-    // A friendly answer for someone who opens the server in a browser.
     svr.Get("/", guarded([](const auto&, auto& res) {
         reply(res, 200, {{"name", "Aurion"}, {"version", "0.2.0"},
                          {"docs", "https://github.com/TEJASTATODE/Aurion#api-at-a-glance"},
@@ -212,7 +205,7 @@ void register_routes(httplib::Server& svr, CollectionManager& m) {
         reply(res, 200, {{"dropped", name}});
     }));
 
-    // Add vectors: one WAL fsync for the whole request.
+    // One fsync per request.
     svr.Post(coll + "/vectors", guarded([&m](const httplib::Request& req, auto& res) {
         auto db = collection(m, req.matches[1]);
         const json body = body_of(req);
@@ -260,7 +253,6 @@ void register_routes(httplib::Server& svr, CollectionManager& m) {
         if (k < 1 || k > 1000) throw std::invalid_argument("'k' must be between 1 and 1000");
         std::optional<Filter> filter;
         if (body.contains("filter") && !body["filter"].is_null()) filter = filter_from_json(body["filter"]);
-        // Default: self-tuned to 95% recall (Step 8A). "ef" sets the effort by hand.
         if (body.contains("ef") && body.contains("target_recall")) {
             throw std::invalid_argument("give 'ef' or 'target_recall', not both");
         }
@@ -283,7 +275,6 @@ void register_routes(httplib::Server& svr, CollectionManager& m) {
         reply(res, 200, {{"results", out}});
     }));
 
-    // How the self-tuning searches each segment: GET .../tuning?target_recall=0.95
     svr.Get(coll + "/tuning", guarded([&m](const httplib::Request& req, auto& res) {
         auto db = collection(m, req.matches[1]);
         double target = 0.95;

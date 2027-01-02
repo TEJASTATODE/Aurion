@@ -73,10 +73,10 @@ std::shared_ptr<Database> CollectionManager::create(const std::string& name, std
     if (collections_.contains(name)) throw CollectionExists("collection '" + name + "' already exists");
 
     const std::string dir = data_dir_ + "/" + name;
-    fs::remove_all(dir);  // leftovers of a crash during an earlier create or drop
+    fs::remove_all(dir);  // left over from an interrupted create or drop
     fs::create_directories(dir);
     auto db = open_collection(name, dim, metric);
-    // Written LAST and atomically: a folder without collection.json is ignored on startup.
+    // Written last: a directory without collection.json is ignored on startup.
     const std::string config = nlohmann::json{{"dim", dim}, {"metric", metric_name(metric)}}.dump();
     FileWriter out(dir + "/collection.json");
     out.write_bytes(config.data(), config.size());
@@ -101,7 +101,7 @@ bool CollectionManager::drop(const std::string& name) {
         collections_.erase(it);
     }
     db->stop_background_compaction();
-    // collection.json first: if we crash halfway, the folder is no longer a collection.
+    // Removed first, so an interrupted drop is not reopened.
     fs::remove(data_dir_ + "/" + name + "/collection.json");
     fs::remove_all(data_dir_ + "/" + name);
     return true;
