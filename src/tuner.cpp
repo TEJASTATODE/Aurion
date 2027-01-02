@@ -25,8 +25,7 @@ namespace {
 
 constexpr std::size_t kEfSteps[] = {10, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024};
 
-// Scores each ef step against exact answers. self[i] = the id to drop from
-// query i's answers (its own vector), or nullopt for a real query.
+// self[i] is the id to drop from query i's results, or nullopt for a real query.
 RecallCurve score(const HnswIndex& index, const std::vector<std::span<const float>>& queries,
                   const std::vector<std::optional<VectorId>>& self, std::size_t k) {
     RecallCurve curve;
@@ -51,7 +50,7 @@ RecallCurve score(const HnswIndex& index, const std::vector<std::span<const floa
         }
         const double recall = static_cast<double>(hits) / static_cast<double>(expected);
         curve.points.emplace_back(ef, recall);
-        if (recall >= 0.999) break;  // flat from here on
+        if (recall >= 0.999) break;
     }
     return curve;
 }
@@ -60,8 +59,6 @@ RecallCurve score(const HnswIndex& index, const std::vector<std::span<const floa
 
 RecallCurve measure_recall_curve(const HnswIndex& index, std::size_t k, std::size_t samples,
                                  std::uint64_t seed) {
-    // Pick sample vectors spread over the whole segment; each is a query whose
-    // own vector is dropped from its answers (otherwise the test is too easy).
     std::size_t live = 0;
     index.for_each_live([&](VectorId, std::span<const float>) { ++live; });
     if (live < 2) return {};

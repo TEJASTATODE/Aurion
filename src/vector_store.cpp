@@ -31,16 +31,14 @@ void VectorStore::grow_to(std::size_t new_capacity) {
     if (new_capacity <= capacity_) {
         return;
     }
-    // Allocate everything first; only then modify state (strong guarantee).
     Buffer fresh = allocate(new_capacity * pdim_);
     ids_.reserve(new_capacity);
     id_to_internal_.reserve(new_capacity);
     if (size_ > 0) {
-        // base() = owned buffer or mapped rows: either way, copy them over.
         std::memcpy(fresh.get(), base(), size_ * pdim_ * sizeof(float));
     }
     data_ = std::move(fresh);
-    external_ = nullptr;  // from now on we own every row
+    external_ = nullptr;
     capacity_ = new_capacity;
 }
 
@@ -63,13 +61,12 @@ InternalId VectorStore::add(VectorId id, std::span<const float> vec) {
         throw std::length_error("VectorStore: too many vectors");
     }
     if (size_ == capacity_) {
-        // Double the capacity: amortized O(1) per insert.
         grow_to(std::min(kMaxVectors, std::max(kMinCapacity, capacity_ * 2)));
     }
 
     const auto internal = static_cast<InternalId>(size_);
-    id_to_internal_.emplace(id, internal);  // may throw; nothing else changed yet
-    ids_.push_back(id);                     // cannot reallocate: grow_to() reserved room
+    id_to_internal_.emplace(id, internal);  // may throw; nothing modified yet
+    ids_.push_back(id);  // cannot throw: room reserved by grow_to()
 
     float* dst = data_.get() + size_ * pdim_;
     std::copy(vec.begin(), vec.end(), dst);
@@ -95,12 +92,11 @@ void VectorStore::attach_external(const float* rows, std::span<const VectorId> i
             throw std::invalid_argument("VectorStore: duplicate id " + std::to_string(ids[i]));
         }
     }
-    // Nothing above changed the store; now commit everything at once.
     id_to_internal_ = std::move(map);
     ids_.assign(ids.begin(), ids.end());
     external_ = rows;
     size_ = ids.size();
-    capacity_ = ids.size();  // full: the next add() copies into owned memory
+    capacity_ = ids.size();  // forces the next add() to copy
 }
 
 std::optional<InternalId> VectorStore::find(VectorId id) const {
@@ -112,8 +108,7 @@ std::optional<InternalId> VectorStore::find(VectorId id) const {
 }
 
 std::size_t VectorStore::memory_bytes() const noexcept {
-    // Hash map cost is an estimate: one node (key, value, next pointer) per
-    // entry plus one bucket pointer per bucket.
+    // Estimate: one node per entry plus one pointer per bucket.
     const std::size_t map_bytes =
         id_to_internal_.size() * (sizeof(VectorId) + sizeof(InternalId) + sizeof(void*) * 2) +
         id_to_internal_.bucket_count() * sizeof(void*);

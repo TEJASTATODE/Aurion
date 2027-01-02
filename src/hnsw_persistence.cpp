@@ -1,28 +1,16 @@
-// Saving and loading an HnswIndex.
+// Index file formats. Every loader validates each field before using it.
 //
-// FORMAT 1 (Step 4A, still readable): a plain stream, read with fread()
-//   HEADER  magic "AURAHNSW" | version=1 | metric | dim | count | M |
-//           ef_construction | seed | max_level | entry_point | deleted_count
-//   BODY    ids | vectors (unpadded) | levels | deleted | layer-0 links | upper links
-//   TRAILER CRC-32 of header + body | magic "AURAEND\0"
+// Format 1: sequential stream.
+//   header | ids | vectors (unpadded) | levels | deleted | layer-0 links |
+//   upper links | CRC-32 | "AURAEND\0"
 //
-// FORMAT 2 (Step 4B, the default): built to be memory-mapped
-//   HEADER  (192 bytes) the same fields + padded_dim + the OFFSET of every section
-//   SECTIONS, each starting on a 64-byte boundary:
-//           ids | vectors (PADDED rows, exactly as VectorStore lays them out) |
-//           levels | deleted | layer-0 links | upper links
-//   TRAILER CRC-32 of everything before it | magic "AURAEND\0"
+// Format 2: memory-mappable. A 192-byte header holds the offset of every
+// section, sections are 64-byte aligned, and vector rows are padded as in
+// VectorStore so they can be used in place.
 //
-// FORMAT 3 (Step 6, the default): format 2 + two more header fields (offset and
-//   size of the SQ8 section) + the SQ8 section before the trailer:
-//           min (padded_dim floats) | scale (padded_dim floats) | codes (count * padded_dim bytes)
-//   An uncompressed index has an empty SQ8 section (size 0).
-//
-// Because the vector rows and layer-0 links are stored exactly as they sit in
-// memory, a loaded index uses them IN PLACE: no copying, no reading up front.
-//
-// Every loader checks every field before trusting it: a corrupted file must
-// never crash Aurion or produce a graph pointing at nodes that don't exist.
+// Format 3 (default): format 2 plus an SQ8 section before the trailer:
+//   min (padded_dim f32) | scale (padded_dim f32) | codes (count * padded_dim u8)
+// Its size is 0 for an uncompressed index.
 
 #include <array>
 #include <cmath>
@@ -51,9 +39,8 @@ constexpr std::size_t kTrailerSize = sizeof(std::uint32_t) + sizeof(kEndMagic);
 
 constexpr std::uint64_t align64(std::uint64_t x) { return (x + 63) / 64 * 64; }
 
-// Where each section of a format-2/3 file starts. Everything is computed from
-// a few numbers, so the loader can recompute it and compare: any mismatch
-// means the header is damaged. (Format 2 has no SQ8 section: sq8_bytes = 0.)
+// Section offsets of formats 2 and 3, derived from the header fields. The loader
+// recomputes them to detect a damaged header.
 struct Layout {
     std::uint64_t ids, vectors, levels, deleted, level0, upper, upper_bytes, sq8, sq8_bytes,
         trailer;
@@ -79,7 +66,7 @@ Layout layout(std::uint64_t n, std::uint64_t pdim, std::uint64_t m0, std::uint64
     return l;
 }
 
-// Reads a T at `offset` of a mapped file, refusing to read past its end.
+// Bounds-checked read from the mapping.
 template <typename T>
 T read_at(const MappedFile& f, std::uint64_t offset) {
     if (offset > f.size() || f.size() - offset < sizeof(T)) {
@@ -99,8 +86,6 @@ void pad_to(FileWriter& out, std::uint64_t offset) {
 }
 
 }  // namespace
-
-// ============================== SAVE ==============================
 
 void HnswIndex::save(const std::string& path, std::uint32_t format_version) const {
     switch (format_version) {
@@ -175,7 +160,6 @@ void HnswIndex::save_mapped(const std::string& path, std::uint32_t version) cons
     const Layout l = layout(n, pdim, m0_, upper_bytes, sq8_bytes);
     FileWriter out(path);
 
-    // ---- Header ----
     out.write(kMagic);
     out.write(version);
     out.write(static_cast<std::uint32_t>(store_.metric()));
@@ -198,13 +182,12 @@ void HnswIndex::save_mapped(const std::string& path, std::uint32_t version) cons
     }
     out.write(l.trailer);
 
-    // ---- Sections, each padded to its 64-byte-aligned offset ----
     pad_to(out, l.ids);
     for (std::size_t i = 0; i < n; ++i) {
         out.write(static_cast<std::uint64_t>(store_.id_at(static_cast<InternalId>(i))));
     }
     pad_to(out, l.vectors);
-    for (std::size_t i = 0; i < n; ++i) {  // padded rows, exactly as in memory
+    for (std::size_t i = 0; i < n; ++i) {
         out.write_span(std::span<const float>(store_.row(static_cast<InternalId>(i)), pdim));
     }
     pad_to(out, l.levels);
@@ -228,14 +211,11 @@ void HnswIndex::save_mapped(const std::string& path, std::uint32_t version) cons
     }
     pad_to(out, l.trailer);
 
-    // ---- Trailer ----
     const std::uint32_t crc = out.crc();
     out.write(crc);
     out.write(kEndMagic);
     out.commit();
 }
-
-// ============================== LOAD ==============================
 
 std::unique_ptr<HnswIndex> HnswIndex::load(const std::string& path, LoadOptions options) {
     auto file = MappedFile::open(path);
@@ -243,12 +223,11 @@ std::unique_ptr<HnswIndex> HnswIndex::load(const std::string& path, LoadOptions 
         read_at<std::array<char, 8>>(*file, 0) != kMagic) {
         corrupt(path, "wrong magic bytes (not an Aurion HNSW file)");
     }
-    // The version field decides which reader understands this file.
     const auto version = read_at<std::uint32_t>(*file, sizeof(kMagic));
     switch (version) {
         case 1:
             file.reset();
-            return load_v1(path);  // old stream format: always fully read + verified
+            return load_v1(path);
         case 2:
         case 3:
             return load_mapped(std::move(file), version, options);
@@ -276,8 +255,8 @@ void HnswIndex::validate_loaded_nodes(const std::string& path, int max_level,
 
 std::unique_ptr<HnswIndex> HnswIndex::load_v1(const std::string& path) {
     FileReader in(path);
-    (void)in.read<std::array<char, 8>>();  // magic, already checked
-    (void)in.read<std::uint32_t>();        // version, already checked
+    (void)in.read<std::array<char, 8>>();  // magic
+    (void)in.read<std::uint32_t>();  // version
     const auto metric = in.read<std::uint32_t>();
     const auto dim = in.read<std::uint64_t>();
     const auto n = in.read<std::uint64_t>();
@@ -352,7 +331,6 @@ std::unique_ptr<HnswIndex> HnswIndex::load_mapped(std::shared_ptr<MappedFile> fi
     const std::string& path = f.path();
     if (f.size() < kHeaderV2Size + kTrailerSize) corrupt(path, "file too short");
 
-    // ---- Header ----
     std::uint64_t pos = sizeof(kMagic) + sizeof(std::uint32_t);
     auto next = [&](auto tag) {
         using T = decltype(tag);
@@ -379,7 +357,7 @@ std::unique_ptr<HnswIndex> HnswIndex::load_mapped(std::shared_ptr<MappedFile> fi
     if (version >= 3) {
         stored.sq8 = next(std::uint64_t{});
         stored.sq8_bytes = next(std::uint64_t{});
-    } else {  // format 2: no SQ8 section, it would sit right where the trailer is
+    } else {
         stored.sq8 = align64(stored.upper + stored.upper_bytes);
         stored.sq8_bytes = 0;
     }
@@ -401,7 +379,6 @@ std::unique_ptr<HnswIndex> HnswIndex::load_mapped(std::shared_ptr<MappedFile> fi
         corrupt(path, "bad SQ8 section size");
     }
 
-    // Recompute where every section MUST be, and compare with the header.
     const std::uint64_t m0 = 2 * params.M;
     const Layout expected = layout(n, pdim, m0, stored.upper_bytes, stored.sq8_bytes);
     if (std::memcmp(&expected, &stored, sizeof(Layout)) != 0) {
@@ -414,7 +391,6 @@ std::unique_ptr<HnswIndex> HnswIndex::load_mapped(std::shared_ptr<MappedFile> fi
         corrupt(path, "missing end marker");
     }
 
-    // ---- Optional: full checksum (reads every byte once) ----
     if (options.verify_checksum) {
         f.advise_sequential();
         const std::uint32_t computed = crc32_update(0, f.data(), expected.trailer);
@@ -422,16 +398,15 @@ std::unique_ptr<HnswIndex> HnswIndex::load_mapped(std::shared_ptr<MappedFile> fi
             corrupt(path, "checksum mismatch (the file is damaged)");
         }
     }
-    // Searches jump around the graph: tell the OS not to read ahead.
+    // Graph walks are random access: disable read-ahead.
     f.advise_random();
 
     auto index = std::make_unique<HnswIndex>(dim, static_cast<Metric>(metric), params);
     HnswIndex& h = *index;
     std::byte* base = file->mutable_data();
 
-    // ---- Small sections: copy (a few MB) ----
     std::vector<VectorId> ids(n);
-    if (n > 0) {  // memcpy must never get a null pointer, even for 0 bytes
+    if (n > 0) {  // memcpy requires non-null pointers even for 0 bytes
         std::memcpy(ids.data(), base + expected.ids, n * sizeof(std::uint64_t));
     }
     h.levels_.assign(reinterpret_cast<const std::uint8_t*>(base + expected.levels),
@@ -439,15 +414,12 @@ std::unique_ptr<HnswIndex> HnswIndex::load_mapped(std::shared_ptr<MappedFile> fi
     h.deleted_.assign(reinterpret_cast<const std::uint8_t*>(base + expected.deleted),
                       reinterpret_cast<const std::uint8_t*>(base + expected.deleted) + n);
 
-    // ---- Big sections: use IN PLACE (zero-copy) ----
-    // The mapping starts on a page boundary and each section on a 64-byte
-    // boundary, so rows keep the cache-line alignment SIMD expects.
+    // Used in place. Page-aligned mapping + 64-byte sections keep rows aligned.
     h.store_.attach_external(reinterpret_cast<const float*>(base + expected.vectors), ids);
     h.level0_.attach(reinterpret_cast<InternalId*>(base + expected.level0), n * (m0 + 1));
 
     h.validate_loaded_nodes(path, max_level, deleted_count);
 
-    // ---- Upper layers: parse (only ~6% of nodes have any) ----
     h.upper_.resize(n);
     std::uint64_t cursor = expected.upper;
     const std::uint64_t upper_end = expected.upper + stored.upper_bytes;
@@ -462,7 +434,7 @@ std::unique_ptr<HnswIndex> HnswIndex::load_mapped(std::shared_ptr<MappedFile> fi
                 corrupt(path, "upper layers cut short");
             }
             links.resize(count);
-            if (count > 0) {  // memcpy must never get a null pointer, even for 0 bytes
+            if (count > 0) {
                 std::memcpy(links.data(), base + cursor, count * sizeof(InternalId));
             }
             cursor += count * sizeof(InternalId);
@@ -473,7 +445,6 @@ std::unique_ptr<HnswIndex> HnswIndex::load_mapped(std::shared_ptr<MappedFile> fi
     }
     if (cursor != upper_end) corrupt(path, "upper-layer size mismatch");
 
-    // ---- SQ8 (format 3): small min/scale copied, codes used in place ----
     if (compressed) {
         std::vector<float> lo(pdim);
         std::vector<float> scale(pdim);
@@ -497,7 +468,7 @@ std::unique_ptr<HnswIndex> HnswIndex::load_mapped(std::shared_ptr<MappedFile> fi
     h.deleted_count_ = deleted_count;
     h.ensure_locks(n);
     h.rng_.seed(params.seed + n);
-    h.mapping_ = std::move(file);  // keep the mapping alive as long as the index
+    h.mapping_ = std::move(file);
     return index;
 }
 

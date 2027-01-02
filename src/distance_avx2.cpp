@@ -1,8 +1,5 @@
-// AVX2 + FMA distance kernels.
-//
-// Each function is compiled for AVX2 with a target attribute, so the rest of
-// the program stays portable: a CPU without AVX2 never calls these
-// (distance_kernels() checks at runtime) and falls back to scalar.
+// Compiled for AVX2 through target attributes, so the rest of the binary stays
+// portable. distance_kernels() calls these only if the CPU supports them.
 
 #include "aura/distance.hpp"
 
@@ -21,15 +18,14 @@ namespace aura::avx2 {
 
 namespace {
 
-// Adds the 8 floats of an AVX register into one float.
 AURA_AVX2 inline float horizontal_sum(__m256 v) noexcept {
     __m128 lo = _mm256_castps256_ps128(v);
     const __m128 hi = _mm256_extractf128_ps(v, 1);
-    lo = _mm_add_ps(lo, hi);                 // 4 floats
+    lo = _mm_add_ps(lo, hi);
     __m128 shuf = _mm_movehdup_ps(lo);
-    __m128 sums = _mm_add_ps(lo, shuf);      // 2 useful floats
+    __m128 sums = _mm_add_ps(lo, shuf);
     shuf = _mm_movehl_ps(shuf, sums);
-    sums = _mm_add_ss(sums, shuf);           // 1 float
+    sums = _mm_add_ss(sums, shuf);
     return _mm_cvtss_f32(sums);
 }
 
@@ -39,9 +35,7 @@ bool supported() noexcept {
     return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
 }
 
-// Four independent accumulators (s0..s3): each FMA only waits for its own
-// accumulator, so the CPU keeps several in flight at once instead of waiting
-// for one long chain. 32 floats per loop iteration.
+// Four accumulators hide the FMA latency.
 AURA_AVX2 float l2_squared(const float* a, const float* b, std::size_t dim) noexcept {
     __m256 s0 = _mm256_setzero_ps();
     __m256 s1 = _mm256_setzero_ps();
@@ -63,7 +57,7 @@ AURA_AVX2 float l2_squared(const float* a, const float* b, std::size_t dim) noex
         s0 = _mm256_fmadd_ps(d, d, s0);
     }
     float sum = horizontal_sum(_mm256_add_ps(_mm256_add_ps(s0, s1), _mm256_add_ps(s2, s3)));
-    for (; i < dim; ++i) {  // leftover 0..7 floats (none when dim is padded)
+    for (; i < dim; ++i) {
         const float d = a[i] - b[i];
         sum += d * d;
     }
@@ -92,7 +86,7 @@ AURA_AVX2 float inner_product(const float* a, const float* b, std::size_t dim) n
     return sum;
 }
 
-#else  // not x86: AVX2 never available
+#else
 
 bool supported() noexcept { return false; }
 float l2_squared(const float* a, const float* b, std::size_t dim) noexcept {

@@ -16,8 +16,6 @@
 
 namespace aura {
 
-// ============================== Kernels ==============================
-
 namespace sq8::scalar {
 
 float l2(const float* qm, const float* scale, const std::uint8_t* code, std::size_t n) noexcept {
@@ -49,13 +47,11 @@ AURA_AVX2 inline float hsum(__m256 v) noexcept {
     lo = _mm_add_ss(lo, _mm_movehdup_ps(lo));
     return _mm_cvtss_f32(lo);
 }
-// 8 bytes -> 8 floats (zero-extend to int32, then convert).
 AURA_AVX2 inline __m256 bytes_to_floats(__m128i bytes) noexcept {
     return _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(bytes));
 }
 }  // namespace
 
-// 16 codes per iteration (one 16-byte load), two independent accumulators.
 AURA_AVX2 float l2(const float* qm, const float* scale, const std::uint8_t* code,
                    std::size_t n) noexcept {
     __m256 s0 = _mm256_setzero_ps();
@@ -65,7 +61,6 @@ AURA_AVX2 float l2(const float* qm, const float* scale, const std::uint8_t* code
         const __m128i c = _mm_loadu_si128(reinterpret_cast<const __m128i*>(code + i));
         const __m256 c0 = bytes_to_floats(c);
         const __m256 c1 = bytes_to_floats(_mm_srli_si128(c, 8));
-        // d = qm - c * scale   (one fused instruction)
         const __m256 d0 = _mm256_fnmadd_ps(c0, _mm256_loadu_ps(scale + i), _mm256_loadu_ps(qm + i));
         const __m256 d1 =
             _mm256_fnmadd_ps(c1, _mm256_loadu_ps(scale + i + 8), _mm256_loadu_ps(qm + i + 8));
@@ -73,7 +68,7 @@ AURA_AVX2 float l2(const float* qm, const float* scale, const std::uint8_t* code
         s1 = _mm256_fmadd_ps(d1, d1, s1);
     }
     float sum = hsum(_mm256_add_ps(s0, s1));
-    for (; i < n; ++i) {  // none when n is padded to 16
+    for (; i < n; ++i) {
         const float d = qm[i] - static_cast<float>(code[i]) * scale[i];
         sum += d * d;
     }
@@ -106,8 +101,6 @@ float dot(const float* qs, const std::uint8_t* code, std::size_t n) noexcept {
 
 }  // namespace sq8::avx2
 
-// ============================== Quantizer ==============================
-
 Sq8Quantizer::Sq8Quantizer(std::vector<float> min, std::vector<float> scale)
     : min_(std::move(min)), scale_(std::move(scale)) {
     if (min_.size() != scale_.size() || min_.size() % kDimPadding != 0) {
@@ -118,7 +111,7 @@ Sq8Quantizer::Sq8Quantizer(std::vector<float> min, std::vector<float> scale)
 Sq8Quantizer Sq8Quantizer::train(const float* rows, std::size_t n, std::size_t stride,
                                  std::size_t dim, std::size_t pdim) {
     std::vector<float> lo(pdim, 0.0f);
-    std::vector<float> scale(pdim, 0.0f);  // padding dims: min = scale = 0 -> decode to 0
+    std::vector<float> scale(pdim, 0.0f);  // zero for padding dimensions
     if (n == 0) return Sq8Quantizer(std::move(lo), std::move(scale));
     std::vector<float> hi(dim, -std::numeric_limits<float>::infinity());
     std::fill_n(lo.begin(), dim, std::numeric_limits<float>::infinity());
@@ -135,7 +128,7 @@ Sq8Quantizer Sq8Quantizer::train(const float* rows, std::size_t n, std::size_t s
 
 void Sq8Quantizer::encode(const float* row, std::uint8_t* code) const noexcept {
     for (std::size_t d = 0; d < min_.size(); ++d) {
-        if (scale_[d] <= 0.0f) {  // constant dimension (or padding)
+        if (scale_[d] <= 0.0f) {  // constant dimension or padding
             code[d] = 0;
             continue;
         }
@@ -160,13 +153,13 @@ Sq8Query Sq8Quantizer::prepare(const float* query, Metric metric) const {
     if (metric == Metric::L2) {
         for (std::size_t d = 0; d < pdim; ++d) q.a[d] = query[d] - min_[d];
     } else {
-        // dot(q, min + c*scale) = dot(q, min) + sum(q*scale * c)
+        // dot(q, min + c * scale) = dot(q, min) + sum(q * scale * c)
         for (std::size_t d = 0; d < pdim; ++d) {
             q.a[d] = query[d] * scale_[d];
             q.bias += query[d] * min_[d];
         }
     }
-    const bool fast = avx2::supported();  // same runtime check as the float kernels
+    const bool fast = avx2::supported();
     q.l2 = fast ? &sq8::avx2::l2 : &sq8::scalar::l2;
     q.dot = fast ? &sq8::avx2::dot : &sq8::scalar::dot;
     return q;

@@ -12,7 +12,6 @@ namespace aura {
 
 namespace {
 
-// 256-entry lookup table for CRC-32, built once at compile time.
 constexpr std::array<std::uint32_t, 256> make_crc_table() {
     std::array<std::uint32_t, 256> table{};
     for (std::uint32_t i = 0; i < 256; ++i) {
@@ -48,20 +47,18 @@ std::uint32_t crc32_update(std::uint32_t crc, const void* data, std::size_t n) n
     return c ^ 0xFFFFFFFFu;
 }
 
-// ---------------- FileWriter ----------------
-
 FileWriter::FileWriter(std::string path) : path_(std::move(path)), tmp_path_(path_ + ".tmp") {
     file_ = std::fopen(tmp_path_.c_str(), "wb");
     if (file_ == nullptr) {
         fail("cannot create", tmp_path_);
     }
-    std::setvbuf(file_, nullptr, _IOFBF, 1 << 20);  // 1 MiB buffer: fewer system calls
+    std::setvbuf(file_, nullptr, _IOFBF, 1 << 20);
 }
 
 FileWriter::~FileWriter() {
     if (!committed_) {
         if (file_ != nullptr) std::fclose(file_);
-        std::remove(tmp_path_.c_str());  // never leave a half-written file behind
+        std::remove(tmp_path_.c_str());
     }
 }
 
@@ -75,7 +72,6 @@ void FileWriter::write_bytes(const void* data, std::size_t n) {
 }
 
 void FileWriter::commit() {
-    // 1. Push our buffer to the OS, then force the OS to put it on the disk.
     if (std::fflush(file_) != 0) fail("flush failed", tmp_path_);
     if (::fsync(::fileno(file_)) != 0) fail("fsync failed", tmp_path_);
     if (std::fclose(file_) != 0) {
@@ -83,10 +79,9 @@ void FileWriter::commit() {
         fail("close failed", tmp_path_);
     }
     file_ = nullptr;
-    // 2. Atomically replace the old file.
     if (std::rename(tmp_path_.c_str(), path_.c_str()) != 0) fail("rename failed", path_);
     committed_ = true;
-    // 3. Make the rename itself durable (it lives in the directory).
+    // The rename is durable only once the directory is synced.
     const std::string dir = parent_dir(path_);
     const int fd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY);
     if (fd >= 0) {
@@ -94,8 +89,6 @@ void FileWriter::commit() {
         ::close(fd);
     }
 }
-
-// ---------------- FileReader ----------------
 
 FileReader::FileReader(const std::string& path) : path_(path) {
     file_ = std::fopen(path.c_str(), "rb");

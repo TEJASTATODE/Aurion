@@ -4,7 +4,6 @@
 
 namespace aura {
 
-// ---------- Scalar reference versions ----------
 namespace scalar {
 
 float l2_squared(const float* a, const float* b, std::size_t dim) noexcept {
@@ -26,7 +25,6 @@ float inner_product(const float* a, const float* b, std::size_t dim) noexcept {
 
 }  // namespace scalar
 
-// ---------- Runtime dispatch ----------
 namespace {
 
 DistanceKernels pick_kernels() noexcept {
@@ -39,7 +37,6 @@ DistanceKernels pick_kernels() noexcept {
 }  // namespace
 
 const DistanceKernels& distance_kernels() noexcept {
-    // Initialized once, thread-safely, on first call.
     static const DistanceKernels kernels = pick_kernels();
     return kernels;
 }

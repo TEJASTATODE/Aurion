@@ -27,11 +27,10 @@ std::shared_ptr<MappedFile> MappedFile::open(const std::string& path) {
         ::close(fd);
         throw std::runtime_error("'" + path + "' is empty");
     }
-    // PROT_WRITE + MAP_PRIVATE = copy-on-write: allowed on a read-only file,
-    // because our writes never go back to it.
+    // MAP_PRIVATE allows PROT_WRITE on a read-only descriptor.
     void* addr = ::mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
     const int err = errno;
-    ::close(fd);  // the mapping stays valid after the file descriptor is closed
+    ::close(fd);  // the mapping outlives the descriptor
     if (addr == MAP_FAILED) {
         throw std::runtime_error("cannot mmap '" + path + "': " + std::strerror(err));
     }
