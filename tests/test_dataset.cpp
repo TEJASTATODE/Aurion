@@ -53,11 +53,9 @@ TEST(Dataset, RecallAtK) {
 }
 
 TEST(Dataset, RecallWithTiesCountsEqualDistancesAsHits) {
-    // True 3rd-nearest distance is 5.0. Our 3rd result is a DIFFERENT vector
-    // at the same distance 5.0: a tie, so it is correct.
+    // The third result ties with the true third distance (5.0).
     const std::vector<SearchResult> got{{1, 1.0f}, {2, 3.0f}, {99, 5.0f}};
     EXPECT_DOUBLE_EQ(recall_at_k_with_ties(got, 5.0f, 3), 1.0);
-    // A result farther than the true k-th neighbor is a real miss.
     const std::vector<SearchResult> worse{{1, 1.0f}, {2, 3.0f}, {99, 6.0f}};
     EXPECT_NEAR(recall_at_k_with_ties(worse, 5.0f, 3), 2.0 / 3.0, 1e-12);
 }

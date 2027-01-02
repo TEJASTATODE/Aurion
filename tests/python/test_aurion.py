@@ -1,4 +1,4 @@
-"""Python API tests (Step 7B). Run: pytest tests/python -q"""
+"""Python API tests."""
 import threading
 
 import numpy as np

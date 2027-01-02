@@ -1,4 +1,4 @@
-"""The RAG demo (Step 8B), with the offline 'hash' embedder so it runs anywhere."""
+"""The RAG demo with the offline 'hash' embedder."""
 import importlib.util
 from pathlib import Path
 

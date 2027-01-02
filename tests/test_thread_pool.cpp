@@ -45,7 +45,6 @@ TEST(ThreadPool, ExceptionsReachTheCaller) {
                                        if (begin == 0) throw std::runtime_error("boom");
                                    }),
                  std::runtime_error);
-    // The pool still works afterwards.
     std::atomic<int> counter{0};
     pool.parallel_for(10, [&](std::size_t b, std::size_t e) {
         counter.fetch_add(static_cast<int>(e - b));
@@ -60,7 +59,7 @@ TEST(ThreadPool, DestructorFinishesQueuedWork) {
         for (int i = 0; i < 50; ++i) {
             pool.submit([&counter] { counter.fetch_add(1); });
         }
-    }  // destructor runs here
+    }
     EXPECT_EQ(counter.load(), 50);
 }
 

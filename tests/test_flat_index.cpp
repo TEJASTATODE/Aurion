@@ -19,7 +19,7 @@ std::vector<float> random_vector(std::mt19937& rng, std::size_t dim) {
     return v;
 }
 
-// Deliberately naive reference: compute every distance, sort everything.
+// Naive reference implementation.
 std::vector<VectorId> brute_force(const std::vector<std::vector<float>>& data,
                                   const std::vector<float>& q, Metric metric, std::size_t k) {
     std::vector<std::pair<float, VectorId>> all;
@@ -50,7 +50,7 @@ class FlatIndexMetricTest : public ::testing::TestWithParam<Metric> {};
 
 TEST_P(FlatIndexMetricTest, MatchesBruteForce) {
     const Metric metric = GetParam();
-    const std::size_t dim = 37;  // not a multiple of 16: exercises padding
+    const std::size_t dim = 37;  // not a multiple of 16
     const std::size_t n = 500;
     const std::size_t k = 10;
     std::mt19937 rng(42);

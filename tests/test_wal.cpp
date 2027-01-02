@@ -57,7 +57,7 @@ TEST(Wal, TornTailIsDetectedAndCut) {
     const std::string path = temp_path("aura_wal_torn.log");
     { WalWriter w(path); for (int i = 0; i < 5; ++i) w.append({WalOp::Add, std::uint64_t(i), {1, 2, 3, 4}}); w.sync(); }
     const auto full = std::filesystem::file_size(path);
-    // Simulate a crash in the middle of writing the last record.
+    // Crash in the middle of the last record.
     std::filesystem::resize_file(path, full - 7);
     auto r = read_wal(path);
     EXPECT_EQ(r.records.size(), 4u);
@@ -72,7 +72,7 @@ TEST(Wal, TornTailIsDetectedAndCut) {
 TEST(Wal, CorruptedRecordStopsReplay) {
     const std::string path = temp_path("aura_wal_bad.log");
     { WalWriter w(path); for (int i = 0; i < 5; ++i) w.append({WalOp::Add, std::uint64_t(i), {1, 2, 3, 4}}); w.sync(); }
-    // Flip a byte inside the 3rd record's payload: records 0,1 survive.
+    // Inside the third record's payload.
     const std::uintmax_t record = 8 + 13 + 16;
     std::fstream f(path, std::ios::in | std::ios::out | std::ios::binary);
     f.seekp(static_cast<std::streamoff>(2 * record + 12));
