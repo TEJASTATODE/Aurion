@@ -17,14 +17,16 @@ struct WalRecord {
     VectorId id;
     std::vector<float> vector;  // empty for Remove
     std::string metadata;  // encoded; empty = none
+    std::uint64_t seq = 0;  // position in the history of writes; 0 = not recorded
 };
 
 // Append-only write-ahead log. Record layout:
 //
 //   u32 payload_size | u32 crc32(payload) | payload
-//   payload: u8 op | u64 id | u32 dim | dim x f32 [| u32 len | metadata]
+//   payload: u8 op [| u64 seq] | u64 id | u32 dim | dim x f32 [| u32 len | metadata]
 //
-// The metadata part is present only for op 3 (add with metadata).
+// op is 1 (add), 2 (remove) or 3 (add with metadata), plus 16 if seq is present.
+// Logs written before 0.2.1 have no seq.
 // A record is durable once sync() returns.
 class WalWriter {
 public:

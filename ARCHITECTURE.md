@@ -38,7 +38,7 @@ A collection is one directory:
 
 | File | What it holds |
 |---|---|
-| `MANIFEST` | The list of segment files that are part of the database, and the deleted ids. Written atomically. |
+| `MANIFEST` | The list of segment files that are part of the database, the deleted ids, and the last WAL record already covered. Written atomically. |
 | `seg_N.aidx` | A sealed segment: an HNSW index with its vectors and SQ8 codes (file format v3). |
 | `seg_N.meta` | The metadata of that segment's vectors. |
 | `wal.log` | Every add and remove since the last seal. |
@@ -153,7 +153,7 @@ TRAILER  CRC-32 of everything | "AURAEND"
 Every write is first appended to `wal.log` as a record:
 
 ```
-[u32 size][u32 crc32][payload: op | id | dim | floats | (metadata)]
+[u32 size][u32 crc32][payload: op | seq | id | dim | floats | (metadata)]
 ```
 
 Then it is fsynced (`fdatasync`) **before** `add()` returns. Only then is the
@@ -163,12 +163,21 @@ use one fsync for the whole batch.
 
 **Recovery on open** reads records until the first bad size or CRC: that is a
 *torn tail*, a record cut off by the crash, which was never acknowledged. It
-is truncated, and everything before it is replayed. Replay is **idempotent**
-(an id already present is skipped), which matters when a crash happens
-between "segment committed" and "WAL emptied".
+is truncated.
 
-Verified by a test that `fork()`s a writer, `kill -9`s it at a random moment,
-reopens, and checks that every acknowledged id is present.
+Every record carries a **sequence number**, and the MANIFEST stores the last one
+whose effect is already in the segment files (`sealed_seq`). Recovery skips
+records up to that number and applies the rest. This matters when a crash
+happens between "segment committed" and "WAL emptied": repeating an old remove
+could otherwise delete a newer vector that reused the same id after compaction.
+Compaction rewrites the MANIFEST but keeps `sealed_seq`, because it does not
+include the active segment.
+
+Verified by two tests. One `fork()`s a writer, `kill -9`s it at a random moment,
+reopens, and checks that every acknowledged id is present. The other runs 1,500
+random operations and reopens a copy of the directory after each one, comparing
+it with a reference model. `kill -9` does not cover power loss, which relies on
+fsync.
 
 ## 6. Segments, sealing and compaction
 
@@ -346,7 +355,7 @@ flowchart LR
 
 ## 13. Testing
 
-- **135 C++ tests** (GoogleTest): kernels against scalar references, HNSW
+- **138 C++ tests** (GoogleTest): kernels against scalar references, HNSW
   recall against exact search, every file-format corruption case, WAL torn
   tails, `kill -9` recovery, segments, compaction, SQ8, filters, self-tuning,
   and the HTTP API through a real server.

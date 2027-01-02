@@ -47,6 +47,7 @@ void write_all(int fd, const void* data, std::size_t n, const std::string& path)
 constexpr std::size_t kRecordHeader = 2 * sizeof(std::uint32_t);
 constexpr std::size_t kPayloadFixed = sizeof(std::uint8_t) + sizeof(std::uint64_t) + sizeof(std::uint32_t);
 constexpr std::uint8_t kOpAddWithMeta = 3;  // on disk only; read back as WalOp::Add
+constexpr std::uint8_t kHasSeq = 16;        // flag added to the op
 
 }  // namespace
 
@@ -66,16 +67,20 @@ void WalWriter::append(const WalRecord& r) {
     const auto dim = static_cast<std::uint32_t>(r.vector.size());
     const bool with_meta = r.op == WalOp::Add && !r.metadata.empty();
     const std::size_t meta_bytes = with_meta ? 4 + r.metadata.size() : 0;
-    std::vector<char> buf(kRecordHeader + kPayloadFixed + dim * sizeof(float) + meta_bytes);
+    const std::size_t seq_bytes = r.seq != 0 ? sizeof(r.seq) : 0;
+    std::vector<char> buf(kRecordHeader + kPayloadFixed + seq_bytes + dim * sizeof(float) + meta_bytes);
     char* payload = buf.data() + kRecordHeader;
-    const auto op = static_cast<std::uint8_t>(with_meta ? kOpAddWithMeta : static_cast<std::uint8_t>(r.op));
+    const int base_op = with_meta ? kOpAddWithMeta : static_cast<int>(r.op);
+    const auto op = static_cast<std::uint8_t>(base_op + (seq_bytes != 0 ? kHasSeq : 0));
     std::memcpy(payload, &op, 1);
-    std::memcpy(payload + 1, &r.id, 8);
-    std::memcpy(payload + 9, &dim, 4);
-    if (dim > 0) std::memcpy(payload + 13, r.vector.data(), dim * sizeof(float));
+    if (seq_bytes != 0) std::memcpy(payload + 1, &r.seq, seq_bytes);
+    char* body = payload + 1 + seq_bytes;
+    std::memcpy(body, &r.id, 8);
+    std::memcpy(body + 8, &dim, 4);
+    if (dim > 0) std::memcpy(body + 12, r.vector.data(), dim * sizeof(float));
     if (with_meta) {
         const auto len = static_cast<std::uint32_t>(r.metadata.size());
-        char* meta = payload + 13 + dim * sizeof(float);
+        char* meta = body + 12 + dim * sizeof(float);
         std::memcpy(meta, &len, 4);
         std::memcpy(meta + 4, r.metadata.data(), len);
     }
@@ -122,10 +127,17 @@ WalReadResult read_wal(const std::string& path) {
         std::uint8_t op = 0;
         std::uint32_t dim = 0;
         std::memcpy(&op, payload.data(), 1);
-        std::memcpy(&r.id, payload.data() + 1, 8);
-        std::memcpy(&dim, payload.data() + 9, 4);
+        std::size_t body = 1;
+        if ((op & kHasSeq) != 0) {
+            if (size < kPayloadFixed + sizeof(r.seq)) break;
+            std::memcpy(&r.seq, payload.data() + body, sizeof(r.seq));
+            body += sizeof(r.seq);
+            op = static_cast<std::uint8_t>(op - kHasSeq);
+        }
+        std::memcpy(&r.id, payload.data() + body, 8);
+        std::memcpy(&dim, payload.data() + body + 8, 4);
         if (op < 1 || op > 3) break;
-        const std::uint64_t vec_end = kPayloadFixed + std::uint64_t{dim} * sizeof(float);
+        const std::uint64_t vec_end = body + 12 + std::uint64_t{dim} * sizeof(float);
         if (op == kOpAddWithMeta) {
             std::uint32_t len = 0;
             if (vec_end + 4 > size) break;
@@ -137,7 +149,7 @@ WalReadResult read_wal(const std::string& path) {
         }
         r.op = op == kOpAddWithMeta ? WalOp::Add : static_cast<WalOp>(op);
         r.vector.resize(dim);
-        if (dim > 0) std::memcpy(r.vector.data(), payload.data() + 13, dim * sizeof(float));
+        if (dim > 0) std::memcpy(r.vector.data(), payload.data() + body + 12, dim * sizeof(float));
 
         result.records.push_back(std::move(r));
         pos += kRecordHeader + size;

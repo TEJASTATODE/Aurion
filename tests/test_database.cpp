@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <map>
 #include <random>
 #include <string>
 #include <thread>
@@ -89,6 +90,109 @@ TEST(Database, ReplayIsIdempotent) {
     fs::rename(dir + "/wal.keep", dir + "/wal.log");
     auto db = Database::open(dir, {dim});
     EXPECT_EQ(db->size(), 99u);
+}
+
+TEST(Database, ReplayDoesNotDeleteAReusedId) {
+    // Regression: an old remove in the WAL was replayed onto a new vector that had
+    // reused the id after compaction.
+    const std::string dir = fresh_dir("aura_db_reuse");
+    const std::size_t dim = 8;
+    {
+        auto db = Database::open(dir, {dim});
+        db->add(5, vec_for(5, dim));
+        db->add(6, vec_for(6, dim));
+        db->checkpoint();
+        db->add(7, vec_for(7, dim));
+        db->checkpoint();
+        ASSERT_TRUE(db->remove(5));
+        ASSERT_TRUE(db->compact());
+        db->add(5, vec_for(500, dim));
+        fs::copy_file(dir + "/wal.log", dir + ".wal");
+        db->checkpoint();
+    }
+    // Crash between the MANIFEST rename and the WAL reset.
+    fs::rename(dir + ".wal", dir + "/wal.log");
+    auto db = Database::open(dir, {dim});
+    EXPECT_EQ(db->size(), 3u);
+    const auto r = db->search(vec_for(500, dim), 1, 64);
+    ASSERT_FALSE(r.empty());
+    EXPECT_EQ(r[0].id, 5u);
+    EXPECT_NEAR(r[0].distance, 0.0f, 1e-6f);
+}
+
+// Random adds, removes, checkpoints and compactions checked against a std::map.
+// After every step a copy of the directory is reopened, as if the process had
+// crashed there. Checkpoints are also crashed just before the WAL reset.
+TEST(Database, RecoversFromACrashAtAnyStep) {
+    const std::size_t dim = 8;
+    const std::string dir = fresh_dir("aura_db_steps");
+    const std::string copy = dir + "_copy";
+    std::map<VectorId, VectorId> model;  // id -> seed of its current vector
+
+    auto check = [&](const std::string& old_wal, int step) {
+        fs::remove_all(copy);
+        fs::copy(dir, copy);
+        if (!old_wal.empty()) {
+            fs::copy_file(old_wal, copy + "/wal.log", fs::copy_options::overwrite_existing);
+        }
+        auto db = Database::open(copy, {dim});
+        ASSERT_EQ(db->size(), model.size()) << "step " << step;
+        for (const auto& [id, seed] : model) {
+            const auto r = db->search(vec_for(seed, dim), 1, 64);
+            ASSERT_FALSE(r.empty()) << "step " << step;
+            ASSERT_EQ(r[0].id, id) << "step " << step;
+            ASSERT_NEAR(r[0].distance, 0.0f, 1e-6f) << "step " << step;
+        }
+    };
+
+    std::mt19937 rng(11);
+    VectorId next_seed = 1000;
+    auto db = Database::open(dir, {dim});
+    for (int step = 0; step < 1500; ++step) {
+        const VectorId id = rng() % 6;
+        const unsigned op = rng() % 10;
+        std::string old_wal;
+        if (op < 4) {
+            try {
+                db->add(id, vec_for(next_seed, dim));
+                model[id] = next_seed++;
+            } catch (const std::invalid_argument&) {
+                // in use, or removed but not compacted away yet
+            }
+        } else if (op < 7) {
+            EXPECT_EQ(db->remove(id), model.erase(id) == 1);
+        } else if (op < 8) {
+            old_wal = dir + ".wal";
+            fs::copy_file(dir + "/wal.log", old_wal, fs::copy_options::overwrite_existing);
+            db->checkpoint();
+        } else {
+            db->compact();
+        }
+        ASSERT_NO_FATAL_FAILURE(check("", step));
+        if (!old_wal.empty()) ASSERT_NO_FATAL_FAILURE(check(old_wal, step));
+    }
+}
+
+TEST(Database, OpensALogWithoutSequenceNumbers) {
+    const std::string dir = fresh_dir("aura_db_legacy");
+    fs::create_directories(dir);
+    {
+        WalWriter w(dir + "/wal.log");
+        for (VectorId i = 0; i < 10; ++i) w.append({WalOp::Add, i, vec_for(i, 8), {}});
+        w.append({WalOp::Remove, 3, {}, {}});
+    }
+    {
+        auto db = Database::open(dir, {8});
+        EXPECT_EQ(db->size(), 9u);
+        db->add(20, vec_for(20, 8));
+        fs::copy_file(dir + "/wal.log", dir + ".wal", fs::copy_options::overwrite_existing);
+        db->checkpoint();
+    }
+    fs::rename(dir + ".wal", dir + "/wal.log");
+    auto db = Database::open(dir, {8});
+    EXPECT_EQ(db->size(), 10u);
+    EXPECT_EQ(db->replayed_on_open(), 0u);
+    EXPECT_TRUE(finds_itself(*db, 20, 8));
 }
 
 TEST(Database, RejectsBadInput) {

@@ -31,7 +31,8 @@ db.search(query, k=10, filter={"price": {"$lt": 100}})   # with metadata filters
 - **Light.** SQ8 compression stores vectors in 4× less memory, with exact
   re-ranking. Index files are memory-mapped: a 1M-vector index opens in 0.2 s.
 - **Durable.** A write-ahead log is fsynced before every acknowledged write.
-  It survives `kill -9` at any moment (tested), and files are checksummed.
+  Recovery is tested with `kill -9` and simulated crashes, and files are
+  checksummed.
 - **Concurrent.** Sealed segments are immutable and read without locks, so
   searches continue during writes and background compaction.
 - **Smart filters.** It decides by itself between checking matches exactly and
@@ -142,7 +143,7 @@ ninja-build libgtest-dev libbenchmark-dev`).
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build
-ctest --test-dir build                                  # 135 C++ tests
+ctest --test-dir build                                  # 138 C++ tests
 pip install . pytest && pytest tests/python             # Python tests
 
 cmake -S . -B build-asan -G Ninja -DAURA_SANITIZE=ON && cmake --build build-asan

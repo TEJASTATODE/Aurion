@@ -137,7 +137,8 @@ private:
                                           const Filter* filter, const EfPolicy& ef_of) const;
     RecallCurve curve_for(const HnswIndex& index, const Segment* segment) const;
     void check_target(double target_recall) const;
-    void write_manifest_locked(const SegmentList& segments);
+    // sealed_seq: every write up to this one is in the segments or the MANIFEST.
+    void write_manifest_locked(const SegmentList& segments, std::uint64_t sealed_seq);
     std::shared_ptr<const SegmentList> sealed() const;
     std::string segment_path(std::uint64_t id) const;
 
@@ -151,6 +152,8 @@ private:
     std::unique_ptr<WalWriter> wal_;
     std::unordered_set<VectorId> all_ids_;  // includes deleted ids not yet compacted
     std::uint64_t next_segment_id_ = 0;
+    std::uint64_t last_seq_ = 1;    // of the newest WAL record
+    std::uint64_t sealed_seq_ = 0;  // as stored in the MANIFEST
 
     mutable std::shared_mutex active_mutex_;
     std::unique_ptr<HnswIndex> active_;

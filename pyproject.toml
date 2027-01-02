@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "aurion"
-version = "0.2.0"
+version = "0.2.1"
 description = "Aurion: a self-tuning vector database in C++. Ask for the accuracy you want; it tunes itself."
 readme = "README.md"
 requires-python = ">=3.9"
