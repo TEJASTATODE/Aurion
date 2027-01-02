@@ -6,7 +6,7 @@ Fast and light enough for a laptop, durable enough to trust. Written from scratc
 [![PyPI](https://img.shields.io/pypi/v/aurion.svg)](https://pypi.org/project/aurion/)
 [![CI](https://github.com/TEJASTATODE/Aurion/actions/workflows/ci.yml/badge.svg)](https://github.com/TEJASTATODE/Aurion/actions/workflows/ci.yml)
 
-*Formerly AuraDB. Version 0.1.0 was published as `aura-tej`; from 0.2.0 it is `pip install aurion`.*
+*Version 0.1.0 was published as `aura-tej`; from 0.2.0 it is `pip install aurion`.*
 
 ```python
 import aurion
