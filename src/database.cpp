@@ -15,9 +15,11 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr std::array<char, 8> kManifestMagic{'A', 'U', 'R', 'A', 'M', 'A', 'N', 'I'};
-constexpr std::uint32_t kManifestVersion = 1;
+constexpr std::uint32_t kManifestVersion = 2;  // version 1 has no sealed_seq
 
 struct Manifest {
+    std::uint32_t version = 0;
+    std::uint64_t sealed_seq = 0;
     std::uint64_t next_segment_id = 0;
     std::vector<std::uint64_t> segments;
     std::vector<VectorId> deleted;
@@ -28,10 +30,12 @@ Manifest read_manifest(const std::string& path) {
     if (in.read<std::array<char, 8>>() != kManifestMagic) {
         throw std::runtime_error("'" + path + "' is not an Aurion manifest");
     }
-    if (in.read<std::uint32_t>() != kManifestVersion) {
+    Manifest m;
+    m.version = in.read<std::uint32_t>();
+    if (m.version < 1 || m.version > kManifestVersion) {
         throw std::runtime_error("'" + path + "' has an unsupported manifest version");
     }
-    Manifest m;
+    if (m.version >= 2) m.sealed_seq = in.read<std::uint64_t>();
     m.next_segment_id = in.read<std::uint64_t>();
     const auto n_segments = in.read<std::uint64_t>();
     if (n_segments * 8 > in.remaining()) throw std::runtime_error("'" + path + "' is damaged");
@@ -88,9 +92,13 @@ std::unique_ptr<Database> Database::open(const std::string& dir, DatabaseOptions
 
     auto segments = std::make_shared<SegmentList>();
     std::unordered_set<std::string> live_files{"MANIFEST", "wal.log"};
+    bool current_manifest = false;
     if (fs::exists(manifest_path)) {
         const Manifest m = read_manifest(manifest_path);
         db->next_segment_id_ = m.next_segment_id;
+        db->sealed_seq_ = m.sealed_seq;
+        db->last_seq_ = std::max(db->last_seq_, m.sealed_seq);
+        current_manifest = m.version == kManifestVersion;
         for (std::uint64_t id : m.segments) {
             std::shared_ptr<const HnswIndex> index = HnswIndex::load(db->segment_path(id));
             if (options.dim != 0 && options.dim != index->dim()) {
@@ -128,16 +136,28 @@ std::unique_ptr<Database> Database::open(const std::string& dir, DatabaseOptions
 
     const std::string wal_path = dir + "/wal.log";
     WalReadResult log = read_wal(wal_path);
-    for (const WalRecord& r : log.records) db->apply(r);
-    db->replayed_ = log.records.size();
+    for (const WalRecord& r : log.records) {
+        db->last_seq_ = std::max(db->last_seq_, r.seq);
+        // Left behind by a crash between the MANIFEST rename and the WAL reset.
+        // Applying such a record again is not harmless: an old remove would delete
+        // a newer vector that reused the id after compaction. Records without a
+        // number (seq 0) are older than any numbered one.
+        if (db->sealed_seq_ > 0 && r.seq <= db->sealed_seq_) continue;
+        db->apply(r);
+        ++db->replayed_;
+    }
     if (log.torn_tail) truncate_wal(wal_path, log.valid_bytes);
     db->wal_ = std::make_unique<WalWriter>(wal_path);
+    if (!current_manifest) {
+        // Before the first numbered record: versions older than 0.2.1 must refuse
+        // this directory rather than take those records for a torn tail.
+        db->write_manifest_locked(*db->sealed(), db->sealed_seq_);
+    }
     return db;
 }
 
 void Database::apply(const WalRecord& r) {
-    // A crash between the MANIFEST rename and the WAL reset replays records that
-    // are already sealed, so known ids are skipped.
+    // Known ids are skipped: a log from before 0.2.1 can repeat sealed records.
     if (r.op == WalOp::Add) {
         if (r.vector.size() != options_.dim) {
             throw std::runtime_error("Database: WAL record has the wrong dimension");
@@ -187,7 +207,7 @@ void Database::add_batch(std::span<const VectorId> ids, std::span<const float> v
             const auto vec = vectors.subspan(i * dim, dim);
             const Metadata& m = meta_of(i);
             wal_->append(WalRecord{WalOp::Add, ids[i], std::vector<float>(vec.begin(), vec.end()),
-                                   m.empty() ? std::string() : encode_metadata(m)});
+                                   m.empty() ? std::string() : encode_metadata(m), ++last_seq_});
         }
         if (options_.sync_every_write) wal_->sync();
         for (std::size_t i = start; i < end; ++i) {
@@ -223,7 +243,7 @@ bool Database::remove(VectorId id) {
         std::shared_lock read(deleted_mutex_);
         if (!all_ids_.contains(id) || deleted_.contains(id)) return false;
     }
-    wal_->append(WalRecord{WalOp::Remove, id, {}, {}});
+    wal_->append(WalRecord{WalOp::Remove, id, {}, {}, ++last_seq_});
     if (options_.sync_every_write) wal_->sync();
     std::unique_lock del(deleted_mutex_);
     deleted_.insert(id);
@@ -381,10 +401,11 @@ std::vector<Database::SegmentTuning> Database::tuning_report(double target_recal
     return report;
 }
 
-void Database::write_manifest_locked(const SegmentList& segments) {
+void Database::write_manifest_locked(const SegmentList& segments, std::uint64_t sealed_seq) {
     FileWriter out(dir_ + "/MANIFEST");
     out.write(kManifestMagic);
     out.write(kManifestVersion);
+    out.write(sealed_seq);
     out.write(next_segment_id_);
     out.write(static_cast<std::uint64_t>(segments.size()));
     for (const Segment& s : segments) out.write(s.id);
@@ -398,6 +419,7 @@ void Database::write_manifest_locked(const SegmentList& segments) {
     const std::uint32_t crc = out.crc();
     out.write(crc);
     out.commit();  // commit point
+    sealed_seq_ = sealed_seq;
 }
 
 void Database::seal_locked() {
@@ -417,7 +439,7 @@ void Database::seal_locked() {
     auto list = std::make_shared<SegmentList>(*sealed());
     list->push_back({id, std::move(frozen)});
     // Commit point: until this rename a crash ignores the new file.
-    write_manifest_locked(*list);
+    write_manifest_locked(*list, last_seq_);
     {
         std::unique_lock active(active_mutex_);
         std::lock_guard s(sealed_mutex_);
@@ -436,7 +458,7 @@ void Database::checkpoint() {
     if (active_->size() > 0) {
         seal_locked();
     } else {
-        write_manifest_locked(*sealed());  // persists deletes
+        write_manifest_locked(*sealed(), last_seq_);  // persists deletes
         wal_->reset();
     }
 }
@@ -495,7 +517,8 @@ bool Database::compact() {
                 metadata_.erase(d);
             }
         }
-        write_manifest_locked(*list);
+        // The active segment is not part of this, so its WAL records still count.
+        write_manifest_locked(*list, sealed_seq_);
         std::lock_guard s(sealed_mutex_);
         sealed_ = std::move(list);
     }

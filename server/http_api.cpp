@@ -164,7 +164,7 @@ void register_routes(httplib::Server& svr, CollectionManager& m) {
     svr.Get("/health", guarded([](const auto&, auto& res) { reply(res, 200, {{"status", "ok"}}); }));
 
     svr.Get("/", guarded([](const auto&, auto& res) {
-        reply(res, 200, {{"name", "Aurion"}, {"version", "0.2.0"},
+        reply(res, 200, {{"name", "Aurion"}, {"version", "0.2.1"},
                          {"docs", "https://github.com/TEJASTATODE/Aurion#api-at-a-glance"},
                          {"endpoints", {"GET /health", "GET /collections", "PUT /collections/{name}",
                                         "GET /collections/{name}", "DELETE /collections/{name}",
