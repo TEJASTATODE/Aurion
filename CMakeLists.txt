@@ -19,7 +19,7 @@ option(AURA_BUILD_SERVER "Build the HTTP server aura_server" ON)
 
 find_package(Threads REQUIRED)
 
-# ---------- Engine library ----------
+# Engine library
 add_library(aura_core
   src/distance.cpp
   src/distance_avx2.cpp
@@ -40,7 +40,7 @@ add_library(aura_core
 target_include_directories(aura_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_options(aura_core PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 target_link_libraries(aura_core PUBLIC Threads::Threads)
-# Position-independent code: lets aura_core be linked into the Python module (a shared library).
+# Needed to link aura_core into the Python module.
 set_target_properties(aura_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 if(AURA_SANITIZE)
@@ -53,16 +53,16 @@ if(AURA_TSAN)
   target_link_options(aura_core PUBLIC -fsanitize=thread)
 endif()
 
-# ---------- Tools ----------
+# Tools
 add_executable(eval_sift tools/eval_sift.cpp)
 target_link_libraries(eval_sift PRIVATE aura_core)
 add_executable(eval_hnsw tools/eval_hnsw.cpp)
 target_link_libraries(eval_hnsw PRIVATE aura_core)
 
-# ---------- HTTP server (Step 7C) ----------
+# HTTP server
 if(AURA_BUILD_SERVER)
   include(FetchContent)
-  # Header-only HTTP server; no TLS/compression (put a proxy in front for HTTPS).
+  # No TLS: use a reverse proxy for HTTPS.
   set(HTTPLIB_USE_OPENSSL_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
   set(HTTPLIB_USE_ZLIB_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
   set(HTTPLIB_USE_BROTLI_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
@@ -82,7 +82,7 @@ if(AURA_BUILD_SERVER)
   install(TARGETS aura_server RUNTIME DESTINATION bin)
 endif()
 
-# ---------- Tests ----------
+# Tests
 if(AURA_BUILD_TESTS)
   find_package(GTest REQUIRED)
   enable_testing()
@@ -112,14 +112,14 @@ if(AURA_BUILD_TESTS)
   gtest_discover_tests(aura_tests)
 endif()
 
-# ---------- Benchmarks ----------
+# Benchmarks
 if(AURA_BUILD_BENCHMARKS)
   find_package(benchmark REQUIRED)
   add_executable(aura_bench benchmarks/bench_flat.cpp)
   target_link_libraries(aura_bench PRIVATE aura_core benchmark::benchmark)
 endif()
 
-# ---------- Python module (Step 7B) ----------
+# Python module
 if(AURA_BUILD_PYTHON)
   find_package(Python 3.9 COMPONENTS Interpreter Development.Module REQUIRED)
   find_package(pybind11 CONFIG REQUIRED)

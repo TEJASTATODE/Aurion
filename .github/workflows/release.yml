@@ -1,13 +1,10 @@
-# Publishes aurion to PyPI when you push a version tag:
-#   git tag v0.1.0 && git push origin v0.1.0
-# Builds ready-made wheels (Linux x86_64 + arm64, Python 3.9-3.13) and a source package,
-# tests every wheel, then uploads with PyPI "trusted publishing" (no password or token stored).
+# Publishes to PyPI on version tags (v*), using trusted publishing.
 name: release
 
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch:        # run by hand to test the builds; it only uploads on a tag
+  workflow_dispatch:  # builds without uploading
 
 jobs:
   wheels:
@@ -19,7 +16,7 @@ jobs:
         os: [ubuntu-24.04, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@v5
-      - uses: pypa/cibuildwheel@v3.4.0     # settings: [tool.cibuildwheel] in pyproject.toml
+      - uses: pypa/cibuildwheel@v3.4.0
       - uses: actions/upload-artifact@v5
         with:
           name: wheels-${{ matrix.os }}
@@ -45,7 +42,7 @@ jobs:
       name: pypi
       url: https://pypi.org/p/aurion
     permissions:
-      id-token: write       # lets PyPI verify this upload comes from this repo's workflow
+      id-token: write  # trusted publishing
     steps:
       - uses: actions/download-artifact@v4
         with:

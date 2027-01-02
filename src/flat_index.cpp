@@ -20,8 +20,6 @@ std::vector<SearchResult> FlatIndex::search(std::span<const float> query, std::s
                                     ", got " + std::to_string(query.size()));
     }
 
-    // Copy the query into a padded buffer (same layout as stored rows).
-    // For cosine, normalize it so a dot product gives the cosine.
     std::vector<float> q(store_.padded_dim(), 0.0f);
     std::copy(query.begin(), query.end(), q.begin());
     if (store_.metric() == Metric::Cosine) {
@@ -31,9 +29,6 @@ std::vector<SearchResult> FlatIndex::search(std::span<const float> query, std::s
     TopK top(std::min(k, store_.size()));
     const std::size_t n = store_.size();
 
-    // Fetch the fastest kernels ONCE, outside the hot loop.
-    // We pass padded_dim: rows and query are zero-padded to a multiple of 16,
-    // so SIMD never needs a leftover loop, and the zeros don't change the result.
     const DistanceKernels& kernels = distance_kernels();
     const std::size_t pdim = store_.padded_dim();
     const float* qp = q.data();
@@ -76,8 +71,7 @@ std::vector<std::vector<SearchResult>> FlatIndex::search_batch(std::span<const f
                                     std::to_string(num_queries * dim) + " floats, got " +
                                     std::to_string(queries.size()));
     }
-    // Each query writes ONLY its own slot in `results`, and search() only reads
-    // shared data, so threads never touch the same memory: no locks needed.
+    // Each task writes only its own slot, so no locking is needed.
     std::vector<std::vector<SearchResult>> results(num_queries);
     pool.parallel_for(num_queries, [&](std::size_t begin, std::size_t end) {
         for (std::size_t q = begin; q < end; ++q) {

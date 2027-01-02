@@ -45,7 +45,6 @@ void ThreadPool::worker_loop() {
         std::packaged_task<void()> task;
         {
             std::unique_lock<std::mutex> lock(mutex_);
-            // Sleep (no CPU used) until there is work or we are shutting down.
             cv_.wait(lock, [this] { return stopping_ || !tasks_.empty(); });
             if (stopping_ && tasks_.empty()) {
                 return;
@@ -53,7 +52,7 @@ void ThreadPool::worker_loop() {
             task = std::move(tasks_.front());
             tasks_.pop();
         }
-        task();  // run OUTSIDE the lock so other workers can grab tasks
+        task();
     }
 }
 
@@ -62,8 +61,7 @@ void ThreadPool::parallel_for(std::size_t n,
     if (n == 0) {
         return;
     }
-    // About 4 chunks per worker: big enough to keep overhead low, small enough
-    // that a slow core (e.g. an E-core) doesn't leave the others waiting.
+    // Several chunks per worker balance uneven cores (P- and E-cores).
     const std::size_t chunks = std::min(n, size() * 4);
     const std::size_t chunk_size = (n + chunks - 1) / chunks;
 
@@ -73,13 +71,12 @@ void ThreadPool::parallel_for(std::size_t n,
         const std::size_t end = std::min(n, begin + chunk_size);
         futures.push_back(submit([&fn, begin, end] { fn(begin, end); }));
     }
-    // Wait for ALL chunks before re-throwing: tasks reference `fn`, which must
-    // stay alive until every one of them has finished.
+    // Wait for every chunk before rethrowing: the tasks reference fn.
     for (auto& f : futures) {
         f.wait();
     }
     for (auto& f : futures) {
-        f.get();  // re-throws the first exception, if any
+        f.get();
     }
 }
 

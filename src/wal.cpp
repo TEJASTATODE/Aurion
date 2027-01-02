@@ -13,8 +13,7 @@
 #include "aura/io.hpp"
 
 namespace {
-// fdatasync() flushes the data without the file's timestamps: cheaper than fsync().
-// macOS has no fdatasync() in its headers, so there fsync() does the same job.
+// macOS does not declare fdatasync().
 int data_sync(int fd) {
 #if defined(__APPLE__)
     return ::fsync(fd);
@@ -64,7 +63,6 @@ WalWriter::~WalWriter() {
 }
 
 void WalWriter::append(const WalRecord& r) {
-    // Build the whole record in memory, then write it with as few calls as possible.
     const auto dim = static_cast<std::uint32_t>(r.vector.size());
     const bool with_meta = r.op == WalOp::Add && !r.metadata.empty();
     const std::size_t meta_bytes = with_meta ? 4 + r.metadata.size() : 0;
@@ -115,7 +113,6 @@ WalReadResult read_wal(const std::string& path) {
         std::uint32_t size = 0, crc = 0;
         in.read(reinterpret_cast<char*>(&size), 4);
         in.read(reinterpret_cast<char*>(&crc), 4);
-        // A payload must at least hold op+id+dim, and must fit in the file.
         if (!in || size < kPayloadFixed || pos + kRecordHeader + size > file_size) break;
         payload.resize(size);
         in.read(payload.data(), size);

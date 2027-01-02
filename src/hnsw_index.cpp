@@ -15,9 +15,8 @@ namespace aura {
 
 namespace {
 
-// Remembers which nodes a search already visited, without clearing memory per
-// search: each search gets a new "epoch" number, and a node counts as visited
-// only if its mark equals the current epoch. One list per thread, reused.
+// Per-thread visited set. A node is visited if its mark equals the current epoch,
+// so starting a search is O(1) instead of clearing the array.
 class VisitedList {
 public:
     void prepare(std::size_t n) {
@@ -25,12 +24,12 @@ public:
             marks_.assign(n, 0);
             epoch_ = 0;
         }
-        if (++epoch_ == 0) {  // wrapped around: clear once, start again
+        if (++epoch_ == 0) {  // wrapped around
             std::fill(marks_.begin(), marks_.end(), 0);
             epoch_ = 1;
         }
     }
-    // Returns true if the node was NOT visited yet (and marks it).
+    // False if the node was already visited.
     bool visit(InternalId node) noexcept {
         if (marks_[node] == epoch_) {
             return false;
@@ -49,13 +48,13 @@ VisitedList& thread_visited_list() {
     return list;
 }
 
-struct CloserFirst {  // min-heap order
+struct CloserFirst {  // min-heap
     bool operator()(const std::pair<float, InternalId>& a,
                     const std::pair<float, InternalId>& b) const noexcept {
         return a.first > b.first;
     }
 };
-struct FartherFirst {  // max-heap order
+struct FartherFirst {  // max-heap
     bool operator()(const std::pair<float, InternalId>& a,
                     const std::pair<float, InternalId>& b) const noexcept {
         return a.first < b.first;
@@ -64,7 +63,6 @@ struct FartherFirst {  // max-heap order
 
 }  // namespace
 
-// Exact distance: the query against a node's float row.
 struct HnswIndex::FloatDistance {
     const HnswIndex& index;
     const float* query;
@@ -72,7 +70,6 @@ struct HnswIndex::FloatDistance {
     void prefetch(InternalId node) const noexcept { HnswIndex::prefetch(index.store_.row(node)); }
 };
 
-// Approximate distance: the query against a node's SQ8 code row (4x less memory to read).
 struct HnswIndex::Sq8Distance {
     const HnswIndex& index;
     const Sq8Query& query;
@@ -121,8 +118,7 @@ float HnswIndex::distance(const float* query, InternalId node) const noexcept {
 }
 
 void HnswIndex::prefetch(const void* p) noexcept {
-    // The first two cache lines (128 bytes); the CPU's own prefetcher notices
-    // the sequential pattern and fetches the rest of the row.
+    // Two cache lines; the hardware prefetcher handles the rest of the row.
     const char* c = static_cast<const char*>(p);
     __builtin_prefetch(c);
     __builtin_prefetch(c + 64);
@@ -148,7 +144,7 @@ float HnswIndex::distance_between(InternalId a, InternalId b) const noexcept {
 }
 
 int HnswIndex::random_level() {
-    // Exponentially fewer nodes per layer: P(level >= l) = M^-l.
+    // P(level >= l) = M^-l
     std::uniform_real_distribution<double> uniform(std::numeric_limits<double>::min(), 1.0);
     const double level = -std::log(uniform(rng_)) * level_mult_;
     return static_cast<int>(std::min(level, 30.0));
@@ -181,7 +177,6 @@ std::vector<HnswIndex::Candidate> HnswIndex::search_layer(const Dist& dist,
                                                           const std::vector<Candidate>& entry,
                                                           std::size_t ef, int level,
                                                           const IdFilter* filter) const {
-    // May this node appear in the results? (Always true unless skipping.)
     auto returnable = [&](InternalId node) {
         if constexpr (!kSkipDeleted) {
             return true;
@@ -192,8 +187,6 @@ std::vector<HnswIndex::Candidate> HnswIndex::search_layer(const Dist& dist,
     VisitedList& visited = thread_visited_list();
     visited.prepare(store_.size());
 
-    // candidates: nodes still to explore, closest first.
-    // results:    best ef found so far, farthest on top (easy to evict).
     std::priority_queue<Candidate, std::vector<Candidate>, CloserFirst> candidates;
     std::priority_queue<Candidate, std::vector<Candidate>, FartherFirst> results;
     for (const Candidate& c : entry) {
@@ -205,19 +198,17 @@ std::vector<HnswIndex::Candidate> HnswIndex::search_layer(const Dist& dist,
     }
     while (results.size() > ef) results.pop();
 
-    // Distance a new node must beat (infinite until we have ef results).
     auto bound = [&]() {
         return results.size() < ef ? std::numeric_limits<float>::infinity() : results.top().first;
     };
 
-    std::vector<InternalId> scratch;  // copy of a link list (locked mode only)
+    std::vector<InternalId> scratch;
     if constexpr (kLocked) {
         scratch.reserve(m0_);
     }
 
     while (!candidates.empty()) {
         const Candidate current = candidates.top();
-        // Every remaining candidate is farther than our worst result: stop.
         if (current.first > bound()) {
             break;
         }
@@ -233,13 +224,11 @@ std::vector<HnswIndex::Candidate> HnswIndex::search_layer(const Dist& dist,
             links = neighbors(current.second, level);
         }
 
-        // Start loading the first neighbor's vector right away.
         if (!links.empty()) {
             dist.prefetch(links[0]);
         }
         for (std::size_t i = 0; i < links.size(); ++i) {
             const InternalId nb = links[i];
-            // While we compute this distance, the next vector is on its way.
             if (i + 1 < links.size()) {
                 dist.prefetch(links[i + 1]);
             }
@@ -248,9 +237,9 @@ std::vector<HnswIndex::Candidate> HnswIndex::search_layer(const Dist& dist,
             }
             const float d = dist(nb);
             if (d < bound()) {
-                candidates.emplace(d, nb);  // explore it either way...
+                candidates.emplace(d, nb);
                 if (returnable(nb)) {
-                    results.emplace(d, nb);  // ...but only return live nodes
+                    results.emplace(d, nb);
                     if (results.size() > ef) {
                         results.pop();
                     }
@@ -270,10 +259,8 @@ std::vector<HnswIndex::Candidate> HnswIndex::search_layer(const Dist& dist,
 
 std::vector<InternalId> HnswIndex::select_neighbors(std::vector<Candidate> candidates,
                                                     std::size_t m) const {
-    // The HNSW heuristic: take candidates closest-first, but skip one if it is
-    // closer to an already chosen neighbor than to the new node. This keeps
-    // links pointing in DIFFERENT directions, so the graph stays navigable
-    // (it can reach other clusters instead of only the nearest crowd).
+    // Skip a candidate that is closer to a chosen neighbour than to the node, so
+    // links spread in different directions and the graph stays navigable.
     std::sort(candidates.begin(), candidates.end());
     std::vector<InternalId> selected;
     selected.reserve(m);
@@ -296,10 +283,9 @@ std::vector<InternalId> HnswIndex::select_neighbors(std::vector<Candidate> candi
 }
 
 void HnswIndex::connect(InternalId node, InternalId neighbor, int level) {
-    // Add the reverse link neighbor -> node. If the neighbor is full,
-    // re-pick its best links with the same heuristic.
+    // Adds the reverse link, re-selecting the neighbour's links if it is full.
     if (neighbor == node) {
-        return;  // defensive: a node is never its own neighbor
+        return;
     }
     std::lock_guard<std::mutex> guard(node_locks_[neighbor]);
     const auto current = neighbors(neighbor, level);
@@ -325,23 +311,22 @@ void HnswIndex::ensure_locks(std::size_t n) {
     if (n <= lock_count_) {
         return;
     }
-    // Only called while no other thread is using the locks (single-threaded
-    // phase), so replacing the array is safe.
+    // Only called from the single-threaded phase.
     const std::size_t count = std::max({n, lock_count_ * 2, std::size_t{1024}});
     node_locks_ = std::make_unique<std::mutex[]>(count);
     lock_count_ = count;
 }
 
 InternalId HnswIndex::store_node(VectorId id, std::span<const float> vec) {
-    const InternalId node = store_.add(id, vec);  // validates dim + duplicate id
+    const InternalId node = store_.add(id, vec);
     const int level = random_level();
     level0_.resize(level0_.size() + m0_ + 1, 0);
-    if (sq8_) {  // compressed index: new vectors get a code too
+    if (sq8_) {
         const std::size_t pdim = store_.padded_dim();
         codes_.resize(codes_.size() + pdim, 0);
         sq8_->encode(store_.row(node), codes_.data() + std::size_t{node} * pdim);
     }
-    // After growing, nothing points into a mapped file anymore: release it.
+    // Release the mapping once nothing points into it.
     if (mapping_ && !store_.is_external() && !level0_.is_mapped() && !codes_.is_mapped()) {
         mapping_.reset();
     }
@@ -356,37 +341,32 @@ void HnswIndex::link(InternalId node) {
     const int level = levels_[node];
 
     std::unique_lock<std::mutex> global(global_mutex_);
-    if (max_level_ < 0) {  // first node of the graph
+    if (max_level_ < 0) {
         entry_point_ = node;
         max_level_ = level;
         return;
     }
     const int top = max_level_;
     const InternalId start = entry_point_;
-    // Rare case: this node becomes the new top of the graph. Keep the global
-    // lock for the whole insert so no one else changes the entry point.
+    // A new top node keeps the global lock for the whole insert.
     if (level <= top) {
         global.unlock();
     }
 
-    // Building always uses exact floats: the graph's quality decides recall.
-    const FloatDistance dist{*this, store_.row(node)};  // stored copy: padded (+ normalized)
+    // Build on exact floats even when the index is compressed.
+    const FloatDistance dist{*this, store_.row(node)};
     std::vector<Candidate> entry{{dist(start), start}};
 
-    // 1. Above the new node's level: greedy walk (ef = 1) to get close fast.
     for (int l = top; l > level; --l) {
         entry = search_layer<true>(dist, entry, 1, l);
     }
-    // 2. On each of the node's levels: find good neighbors and link both ways.
     for (int l = std::min(level, top); l >= 0; --l) {
         std::vector<Candidate> found = search_layer<true>(dist, entry, params_.ef_construction, l);
-        // With parallel inserts, another thread may already have linked TO this
-        // node, so the search can find the node itself. Never link to yourself.
+        // A concurrent insert may already have linked to this node.
         std::erase_if(found, [node](const Candidate& c) { return c.second == node; });
         const std::vector<InternalId> links = select_neighbors(found, params_.M);
         {
-            // Set our own links BEFORE others link to us, so anyone who finds
-            // this node can already walk on from it.
+            // Set our links before others point here, so the node is never a dead end.
             std::lock_guard<std::mutex> guard(node_locks_[node]);
             set_links(node, l, links);
         }
@@ -396,7 +376,7 @@ void HnswIndex::link(InternalId node) {
         entry = std::move(found);
     }
 
-    if (level > top) {  // we still hold the global lock
+    if (level > top) {
         entry_point_ = node;
         max_level_ = level;
     }
@@ -412,7 +392,7 @@ void HnswIndex::add_batch(std::span<const VectorId> ids, std::span<const float> 
         throw std::invalid_argument("HnswIndex: add_batch expected " + std::to_string(n * dim) +
                                     " floats, got " + std::to_string(vectors.size()));
     }
-    // Validate ALL ids first: failing halfway would leave stored-but-unlinked nodes.
+    // Validate everything first: a partial failure would leave unlinked nodes.
     std::unordered_set<VectorId> seen;
     seen.reserve(n);
     for (VectorId id : ids) {
@@ -424,15 +404,13 @@ void HnswIndex::add_batch(std::span<const VectorId> ids, std::span<const float> 
         return;
     }
 
-    // Phase 1 (one thread): store every vector and pick its level. After this,
-    // no array grows, so threads can safely work on the graph in phase 2.
+    // Store first, on one thread: no array may grow while threads link nodes.
     reserve(store_.size() + n);
     const std::size_t first = store_.size();
     for (std::size_t i = 0; i < n; ++i) {
         store_node(ids[i], vectors.subspan(i * dim, dim));
     }
 
-    // Phase 2 (all threads): link every node into the graph.
     pool.parallel_for(n, [&](std::size_t begin, std::size_t end) {
         for (std::size_t i = begin; i < end; ++i) {
             link(static_cast<InternalId>(first + i));
@@ -464,11 +442,8 @@ std::vector<SearchResult> HnswIndex::search(std::span<const float> query, std::s
     const std::size_t width = std::max(ef, k);
     TopK top(k);
     if (sq8_) {
-        // 1. Walk the graph using the small SQ8 codes (approximate distances).
         const Sq8Query sq = sq8_->prepare(q.data(), store_.metric());
-        // 2. Re-rank the `width` candidates with the exact float vectors: this
-        //    repairs most of the order quantization blurred. Only these few
-        //    float rows are read, so the rest can stay cold on disk.
+        // Re-rank on exact floats.
         for (const Candidate& c : search_graph(Sq8Distance{*this, sq}, width, filter)) {
             top.push(store_.id_at(c.second), distance(q.data(), c.second));
         }
@@ -531,7 +506,6 @@ std::vector<HnswIndex::Candidate> HnswIndex::search_graph(const Dist& dist, std:
     for (int l = max_level_; l > 0; --l) {
         entry = search_layer<false>(dist, entry, 1, l);
     }
-    // The cheaper loop (no checks) when nothing can be excluded.
     const bool skip = deleted_count_ > 0 || filter != nullptr;
     return skip ? search_layer<false, true>(dist, entry, ef, 0, filter)
                 : search_layer<false, false>(dist, entry, ef, 0);
@@ -589,7 +563,7 @@ std::size_t HnswIndex::memory_bytes() const noexcept {
             upper_bytes += l.capacity() * sizeof(InternalId);
         }
     }
-    // Arrays that live in a mapped file are not heap: the OS page cache owns them.
+    // Mapped arrays are page cache, not heap.
     const std::size_t level0_bytes = level0_.is_mapped() ? 0 : level0_.capacity() * sizeof(InternalId);
     const std::size_t code_heap = codes_.is_mapped() ? 0 : codes_.capacity();
     const std::size_t sq8_params = sq8_ ? 2 * sq8_->padded_dim() * sizeof(float) : 0;

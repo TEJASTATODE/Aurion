@@ -1,5 +1,3 @@
-// Step 7C: the HTTP API, tested through a real server on a local port.
-
 #include <gtest/gtest.h>
 #include <httplib.h>
 
@@ -21,7 +19,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// A server running on a free port, for the duration of one test.
+// Server on a free port for the duration of one test.
 class TestServer {
 public:
     explicit TestServer(const std::string& data_dir)
@@ -104,7 +102,6 @@ TEST(Server, CollectionLifecycle) {
     call(c, "DELETE", "/collections/docs", {}, 200);
     call(c, "DELETE", "/collections/docs", {}, 404);
     EXPECT_EQ(call(c, "GET", "/collections", {}, 200)["collections"].size(), 0u);
-    // A path that isn't a valid name never reaches a handler.
     auto r = c.Put("/collections/..%2Fetc", "{}", "application/json");
     ASSERT_TRUE(r);
     EXPECT_EQ(r->status, 404);
@@ -140,7 +137,6 @@ TEST(Server, AddSearchFilterGetDelete) {
     const json after = call(c, "POST", "/collections/items/search", {{"vector", vec_json(7, dim)}, {"k", 5}}, 200);
     for (const auto& r : after["results"]) EXPECT_NE(r["id"], 7);
 
-    // Self-tuning (Step 8A): by target, by hand, never both; and the report.
     call(c, "POST", "/collections/items/search", {{"vector", vec_json(3, dim)}, {"target_recall", 0.99}}, 200);
     call(c, "POST", "/collections/items/search", {{"vector", vec_json(3, dim)}, {"ef", 32}}, 200);
     call(c, "POST", "/collections/items/search",
@@ -182,17 +178,17 @@ TEST(Server, CollectionsSurviveARestart) {
         for (VectorId id = 0; id < 50; ++id)
             vectors.push_back({{"id", id}, {"values", vec_json(id, dim)}, {"metadata", {{"n", id}}}});
         call(c, "POST", "/collections/a/vectors", {{"vectors", vectors}}, 200);
-    }  // no checkpoint: the WAL must bring everything back
+    }  // no checkpoint: recovered from the WAL
     TestServer server(dir);
     auto c = server.client();
     const json a = call(c, "GET", "/collections/a", {}, 200);
     EXPECT_EQ(a["size"], 50);
-    EXPECT_EQ(a["metric"], "ip");  // from collection.json
+    EXPECT_EQ(a["metric"], "ip");
     EXPECT_EQ(call(c, "GET", "/collections/b", {}, 200)["size"], 0);
     EXPECT_EQ(call(c, "GET", "/collections/a/vectors/9", {}, 200)["metadata"]["n"], 9);
 }
 
-// Many clients at once. Run under ThreadSanitizer to prove there are no races.
+// Run under ThreadSanitizer.
 TEST(Server, ManyClientsAtOnce) {
     TestServer server(fresh_dir("aura_srv_concurrent"));
     const std::size_t dim = 8;

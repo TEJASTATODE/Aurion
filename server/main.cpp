@@ -1,10 +1,6 @@
-// aura_server: Aurion over HTTP (Step 7C).
+// aura_server [--port 8080] [--host 0.0.0.0] [--data-dir ./data] [--threads 0]
 //
-//   aura_server [--port 8080] [--host 0.0.0.0] [--data-dir ./data] [--threads 0]
-//
-// Shutdown (Ctrl+C, or SIGTERM from `docker stop`): the server stops taking
-// requests, then checkpoints every collection, so the next start replays no WAL.
-// Even a hard kill loses nothing that was acknowledged: the WAL has it.
+// SIGINT and SIGTERM stop the server and checkpoint every collection.
 
 #include <httplib.h>
 
@@ -40,8 +36,8 @@ int main(int argc, char** argv) {
     }
     if (threads == 0) threads = std::max(4u, std::thread::hardware_concurrency());
 
-    // Block SIGINT/SIGTERM in every thread; one thread waits for them with
-    // sigwait(). (A plain signal handler may not safely call svr.stop().)
+    // svr.stop() is not async-signal-safe, so a dedicated thread waits for the
+    // signals with sigwait() instead of using a handler.
     sigset_t signals;
     sigemptyset(&signals);
     sigaddset(&signals, SIGINT);

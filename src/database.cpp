@@ -68,7 +68,7 @@ std::string Database::meta_path(std::uint64_t id) const {
 
 void Database::save_segment_metadata(std::uint64_t id, std::span<const VectorId> ids) {
     std::vector<std::pair<VectorId, const Metadata*>> entries;
-    std::shared_lock del(deleted_mutex_);  // keeps the pointers valid while writing
+    std::shared_lock del(deleted_mutex_);  // keeps the metadata pointers valid
     for (VectorId v : ids) {
         const auto it = metadata_.find(v);
         if (it != metadata_.end()) entries.emplace_back(v, &it->second);
@@ -86,7 +86,6 @@ std::unique_ptr<Database> Database::open(const std::string& dir, DatabaseOptions
     auto db = std::unique_ptr<Database>(new Database(dir, options));
     const std::string manifest_path = dir + "/MANIFEST";
 
-    // 1. MANIFEST: which segment files are part of the database.
     auto segments = std::make_shared<SegmentList>();
     std::unordered_set<std::string> live_files{"MANIFEST", "wal.log"};
     if (fs::exists(manifest_path)) {
@@ -105,7 +104,7 @@ std::unique_ptr<Database> Database::open(const std::string& dir, DatabaseOptions
             segments->push_back({id, std::move(index)});
             live_files.insert("seg_" + std::to_string(id) + ".aidx");
             live_files.insert("seg_" + std::to_string(id) + ".meta");
-            if (fs::exists(db->meta_path(id))) {  // absent in databases made before Step 7A
+            if (fs::exists(db->meta_path(id))) {  // absent in older databases
                 for (auto& [vid, meta] : load_metadata_file(db->meta_path(id))) {
                     db->metadata_[vid] = std::move(meta);
                 }
@@ -116,8 +115,8 @@ std::unique_ptr<Database> Database::open(const std::string& dir, DatabaseOptions
     if (db->options_.dim == 0) {
         throw std::invalid_argument("Database: a new database needs options.dim");
     }
-    // 2. Files not in the manifest are leftovers of an interrupted seal or
-    //    compaction (or temp files): they never became part of the database.
+    // Anything the MANIFEST doesn't list is left over from an interrupted seal or
+    // compaction.
     for (const auto& entry : fs::directory_iterator(dir)) {
         if (!live_files.contains(entry.path().filename().string())) {
             fs::remove(entry.path());
@@ -127,7 +126,6 @@ std::unique_ptr<Database> Database::open(const std::string& dir, DatabaseOptions
     db->active_ = std::make_unique<HnswIndex>(db->options_.dim, db->options_.metric,
                                               db->options_.hnsw);
 
-    // 3. WAL: replay every change made after the last seal.
     const std::string wal_path = dir + "/wal.log";
     WalReadResult log = read_wal(wal_path);
     for (const WalRecord& r : log.records) db->apply(r);
@@ -138,8 +136,8 @@ std::unique_ptr<Database> Database::open(const std::string& dir, DatabaseOptions
 }
 
 void Database::apply(const WalRecord& r) {
-    // Idempotent: a crash between "manifest written" and "WAL emptied" replays
-    // records that are already in a sealed segment; skipping them is correct.
+    // A crash between the MANIFEST rename and the WAL reset replays records that
+    // are already sealed, so known ids are skipped.
     if (r.op == WalOp::Add) {
         if (r.vector.size() != options_.dim) {
             throw std::runtime_error("Database: WAL record has the wrong dimension");
@@ -178,22 +176,20 @@ void Database::add_batch(std::span<const VectorId> ids, std::span<const float> v
     static const Metadata kNone;
     auto meta_of = [&](std::size_t i) -> const Metadata& { return metadata.empty() ? kNone : metadata[i]; };
 
-    // Work in chunks that end exactly where the active segment gets sealed:
-    // sealing empties the WAL, so it must never hold records of vectors that
-    // are not inside a segment yet.
+    // Sealing empties the WAL, so a batch is split at the seal threshold: the log
+    // must never lose records that are not in a segment yet.
     for (std::size_t start = 0; start < ids.size();) {
         const std::size_t room = options_.seal_threshold > active_->size()
                                      ? options_.seal_threshold - active_->size()
                                      : 1;
         const std::size_t end = std::min(ids.size(), start + room);
-        // Log FIRST, then apply: if we crash in between, replay redoes the apply.
         for (std::size_t i = start; i < end; ++i) {
             const auto vec = vectors.subspan(i * dim, dim);
             const Metadata& m = meta_of(i);
             wal_->append(WalRecord{WalOp::Add, ids[i], std::vector<float>(vec.begin(), vec.end()),
                                    m.empty() ? std::string() : encode_metadata(m)});
         }
-        if (options_.sync_every_write) wal_->sync();  // one fsync per chunk
+        if (options_.sync_every_write) wal_->sync();
         for (std::size_t i = start; i < end; ++i) {
             insert_locked(ids[i], vectors.subspan(i * dim, dim), meta_of(i));
         }
@@ -203,12 +199,12 @@ void Database::add_batch(std::span<const VectorId> ids, std::span<const float> v
 }
 
 void Database::insert_locked(VectorId id, std::span<const float> vec, const Metadata& metadata) {
-    if (!metadata.empty()) {  // metadata first: a search never sees the vector without it
+    if (!metadata.empty()) {  // before the vector becomes searchable
         std::unique_lock del(deleted_mutex_);
         metadata_[id] = metadata;
     }
     {
-        std::unique_lock active(active_mutex_);  // brief: only the small segment
+        std::unique_lock active(active_mutex_);
         active_->add(id, vec);
     }
     all_ids_.insert(id);
@@ -245,16 +241,11 @@ std::vector<SearchResult> Database::search_impl(std::span<const float> query, st
         throw std::invalid_argument("Database: expected query dimension " +
                                     std::to_string(options_.dim));
     }
-    // Deleted ids and metadata may not change while this search runs.
+    // Held for the whole search: deleted_ and metadata_ must not change.
     std::shared_lock del(deleted_mutex_);
 
-    // ---- Self-tuning plan for a filter (Step 7A) ----
-    // Scan the metadata (in RAM) for matches, stopping once there are "many".
-    //  - few matches  -> EXACT: compute the distance to each of them. Fast, and
-    //                    it never misses one (a graph walk could, when the
-    //                    allowed nodes are scattered few and far between).
-    //  - many matches -> GRAPH search that skips non-matching nodes, with ef
-    //                    widened by how rare matches are (rarer = look further).
+    // Few matches: compare each one exactly, since a graph walk can miss scattered
+    // nodes. Many matches: filtered graph search with ef widened by selectivity.
     std::vector<VectorId> matching;
     bool exact = false;
     double widen = 1.0;
@@ -283,7 +274,7 @@ std::vector<SearchResult> Database::search_impl(std::span<const float> query, st
     auto search_one = [&](const HnswIndex& index, const Segment* segment) {
         if (exact) return index.search_exact(query, k, matching);
         std::size_t ef = ef_of(index, segment);
-        if (ef == 0) return index.search_brute(query, k, graph_filter);  // exact scan
+        if (ef == 0) return index.search_brute(query, k, graph_filter);
         if (widen > 1.0) {
             const double widened = static_cast<double>(ef) * widen;
             ef = static_cast<std::size_t>(
@@ -295,20 +286,17 @@ std::vector<SearchResult> Database::search_impl(std::span<const float> query, st
     TopK top(k);
     std::shared_ptr<const SegmentList> segments;
     {
-        // Take the sealed list WHILE holding the active segment, so a seal can't
-        // move vectors between the two in the middle of this search.
+        // Taken while holding the active segment, so a concurrent seal can't make
+        // vectors appear twice or not at all.
         std::shared_lock active(active_mutex_);
         segments = sealed();
         for (const auto& r : search_one(*active_, nullptr)) top.push(r.id, r.distance);
     }
-    // Sealed segments are immutable: no locks needed at all.
     for (const Segment& s : *segments) {
         for (const auto& r : search_one(*s.index, &s)) top.push(r.id, r.distance);
     }
     return top.take_sorted();
 }
-
-// ============================== Step 8A ==============================
 
 void Database::check_target(double target_recall) const {
     if (!(target_recall > 0.0 && target_recall <= 1.0)) {
@@ -317,7 +305,7 @@ void Database::check_target(double target_recall) const {
 }
 
 RecallCurve Database::curve_for(const HnswIndex& index, const Segment* segment) const {
-    std::vector<float> learned;  // a copy of the remembered queries, if there are enough
+    std::vector<float> learned;
     std::size_t learned_count = 0;
     {
         std::lock_guard lock(tuning_mutex_);
@@ -328,18 +316,16 @@ RecallCurve Database::curve_for(const HnswIndex& index, const Segment* segment) 
                 cached = &it->second;
             }
         } else if (active_curve_index_ == &index && index.size() < 2 * active_curve_size_) {
-            cached = &active_curve_;  // still fresh: re-measured when the segment doubles
+            cached = &active_curve_;  // re-measured when the segment doubles
         }
-        // Keep a cached curve, unless it can now be upgraded to one measured
-        // with real queries.
+        // Upgrade to a curve measured on real queries once there are enough.
         if (cached != nullptr && (cached->from_real_queries || !can_learn)) return *cached;
         if (can_learn) {
             learned = recent_queries_;
             learned_count = learned.size() / options_.dim;
         }
     }
-    // Measure WITHOUT holding the lock (it takes a moment); two searches may
-    // both measure the same segment once, which is harmless.
+    // Measured without the lock. Two searches may both do it, which is harmless.
     RecallCurve curve = learned_count > 0 ? measure_recall_curve_with(index, learned, learned_count)
                                           : measure_recall_curve(index);
     std::lock_guard lock(tuning_mutex_);
@@ -356,14 +342,14 @@ RecallCurve Database::curve_for(const HnswIndex& index, const Segment* segment) 
 std::vector<SearchResult> Database::search_target(std::span<const float> query, std::size_t k,
                                                   double target_recall, const Filter* filter) const {
     check_target(target_recall);
-    if (query.size() == options_.dim) {  // remember it, to learn what real queries look like
+    if (query.size() == options_.dim) {
         std::lock_guard lock(tuning_mutex_);
         const std::size_t slot = queries_seen_ % kQueryMemory;
         if (recent_queries_.size() < (slot + 1) * options_.dim) recent_queries_.resize((slot + 1) * options_.dim);
         std::copy(query.begin(), query.end(), recent_queries_.begin() + static_cast<long>(slot * options_.dim));
         ++queries_seen_;
     }
-    const std::size_t k_scale = std::max<std::size_t>(1, (k + 9) / 10);  // curves are for k = 10
+    const std::size_t k_scale = std::max<std::size_t>(1, (k + 9) / 10);  // curves are measured at k = 10
     return search_impl(query, k, filter, [&](const HnswIndex& index, const Segment* segment) -> std::size_t {
         if (segment == nullptr && index.size() <= options_.active_exact_limit) return 0;
         const std::size_t ef = curve_for(index, segment).ef_for(target_recall) * k_scale;
@@ -411,14 +397,12 @@ void Database::write_manifest_locked(const SegmentList& segments) {
     out.write_span(std::span<const VectorId>(deleted));
     const std::uint32_t crc = out.crc();
     out.write(crc);
-    out.commit();  // atomic: the old MANIFEST stays valid until this rename
+    out.commit();  // commit point
 }
 
 void Database::seal_locked() {
-    // 1. Save the active segment as a new file (crash-safe save from Step 4A).
     const std::uint64_t id = next_segment_id_++;
     if (options_.compress_segments) {
-        // compress() changes the index, so searches must wait (a few ms).
         std::unique_lock active(active_mutex_);
         active_->compress();
     }
@@ -426,15 +410,13 @@ void Database::seal_locked() {
     {
         std::vector<VectorId> ids;
         active_->for_each_live([&](VectorId v, std::span<const float>) { ids.push_back(v); });
-        save_segment_metadata(id, ids);  // before the MANIFEST names the segment
+        save_segment_metadata(id, ids);  // must exist before the MANIFEST lists the segment
     }
     std::shared_ptr<const HnswIndex> frozen = HnswIndex::load(segment_path(id));
 
-    // 2. Publish: new sealed list + empty active segment, atomically for searches.
     auto list = std::make_shared<SegmentList>(*sealed());
     list->push_back({id, std::move(frozen)});
-    // 3. The MANIFEST makes the new file part of the database. Until this
-    //    rename completes, a crash simply ignores the new file.
+    // Commit point: until this rename a crash ignores the new file.
     write_manifest_locked(*list);
     {
         std::unique_lock active(active_mutex_);
@@ -443,10 +425,9 @@ void Database::seal_locked() {
         active_ = std::make_unique<HnswIndex>(options_.dim, options_.metric, options_.hnsw);
     }
     {
-        std::lock_guard lock(tuning_mutex_);  // the old active segment is gone
+        std::lock_guard lock(tuning_mutex_);
         active_curve_index_ = nullptr;
     }
-    // 4. Everything in the WAL is now inside segment files.
     wal_->reset();
 }
 
@@ -455,7 +436,7 @@ void Database::checkpoint() {
     if (active_->size() > 0) {
         seal_locked();
     } else {
-        write_manifest_locked(*sealed());  // persists deletes made since the last seal
+        write_manifest_locked(*sealed());  // persists deletes
         wal_->reset();
     }
 }
@@ -465,7 +446,6 @@ bool Database::compact() {
     const std::shared_ptr<const SegmentList> before = sealed();
     if (before->size() < 2) return false;
 
-    // 1. Collect the live vectors of every segment, WITHOUT blocking writers.
     std::unordered_set<VectorId> deleted_snapshot;
     {
         std::shared_lock del(deleted_mutex_);
@@ -484,12 +464,11 @@ bool Database::compact() {
             }
         });
     }
-    // 2. Build the merged segment (the slow part) with all cores.
+    // The slow part runs without blocking writers.
     auto merged = std::make_unique<HnswIndex>(options_.dim, options_.metric, options_.hnsw);
     merged->add_batch(ids, data, *pool_);
-    if (options_.compress_segments) merged->compress();  // private: no locks needed
+    if (options_.compress_segments) merged->compress();
 
-    // 3. Swap it in. Only this short part blocks writers.
     std::vector<std::uint64_t> old_files;
     {
         std::lock_guard write(write_mutex_);
@@ -498,7 +477,7 @@ bool Database::compact() {
         save_segment_metadata(id, ids);
         std::shared_ptr<const HnswIndex> frozen = HnswIndex::load(segment_path(id));
 
-        // Segments sealed WHILE we were building stay; the merged ones are replaced.
+        // Keep segments sealed during the build.
         auto list = std::make_shared<SegmentList>();
         const auto now = sealed();
         for (const Segment& s : *now) {
@@ -509,7 +488,6 @@ bool Database::compact() {
         }
         list->insert(list->begin(), Segment{id, std::move(frozen)});
         {
-            // Deleted vectors that were physically dropped are gone for good.
             std::unique_lock del(deleted_mutex_);
             for (VectorId d : dropped) {
                 deleted_.erase(d);
@@ -521,8 +499,7 @@ bool Database::compact() {
         std::lock_guard s(sealed_mutex_);
         sealed_ = std::move(list);
     }
-    // 4. Old files are no longer in the MANIFEST. Searches still using them keep
-    //    their mapping alive; Linux frees the space when the last one finishes.
+    // Searches still using these files keep their mappings alive after the unlink.
     {
         std::lock_guard lock(tuning_mutex_);
         for (std::uint64_t id : old_files) sealed_curves_.erase(id);

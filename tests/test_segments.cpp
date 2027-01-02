@@ -48,7 +48,7 @@ DatabaseOptions small_segments(std::size_t dim) {
     DatabaseOptions o;
     o.dim = dim;
     o.seal_threshold = 100;
-    o.sync_every_write = false;  // tests: speed over per-write fsync
+    o.sync_every_write = false;
     o.threads = 2;
     return o;
 }
@@ -61,15 +61,15 @@ TEST(Segments, SealsIntoSegmentsAndReopens) {
     {
         auto db = Database::open(dir, small_segments(dim));
         for (VectorId i = 0; i < 1050; ++i) db->add(i, vec_for(i, dim));
-        EXPECT_EQ(db->segment_count(), 10u);  // 10 full segments + 50 in the active one
+        EXPECT_EQ(db->segment_count(), 10u);  // 10 sealed + 50 in the active segment
         EXPECT_EQ(db->size(), 1050u);
-        EXPECT_TRUE(finds_itself(*db, 7, dim));     // in a sealed segment
-        EXPECT_TRUE(finds_itself(*db, 1049, dim));  // still in the active segment
+        EXPECT_TRUE(finds_itself(*db, 7, dim));  // sealed
+        EXPECT_TRUE(finds_itself(*db, 1049, dim));  // active
         db->sync();
     }
     auto db = Database::open(dir, small_segments(dim));
     EXPECT_EQ(db->segment_count(), 10u);
-    EXPECT_EQ(db->replayed_on_open(), 50u);  // only the unsealed tail came from the WAL
+    EXPECT_EQ(db->replayed_on_open(), 50u);
     EXPECT_EQ(db->size(), 1050u);
     for (VectorId id : {0u, 333u, 999u, 1049u}) EXPECT_TRUE(finds_itself(*db, id, dim)) << id;
 }
@@ -100,11 +100,11 @@ TEST(Segments, DeletesWorkAcrossSegmentsAndPersist) {
         auto db = Database::open(dir, small_segments(dim));
         for (VectorId i = 0; i < 500; ++i) db->add(i, vec_for(i, dim));
         for (VectorId i = 0; i < 500; i += 5) EXPECT_TRUE(db->remove(i));
-        EXPECT_FALSE(db->remove(0));    // already deleted
-        EXPECT_FALSE(db->remove(9999)); // unknown
+        EXPECT_FALSE(db->remove(0));  // already deleted
+        EXPECT_FALSE(db->remove(9999));  // unknown
         EXPECT_EQ(db->size(), 400u);
         for (const auto& r : db->search(vec_for(10, dim), 20)) EXPECT_NE(r.id % 5, 0u);
-        db->checkpoint();  // deletes now live in the MANIFEST
+        db->checkpoint();
         EXPECT_EQ(db->wal_bytes(), 0u);
     }
     auto db = Database::open(dir, small_segments(dim));
@@ -123,11 +123,11 @@ TEST(Segments, CompactionMergesAndDropsDeletedVectors) {
         EXPECT_EQ(db->segment_count(), 8u);
         EXPECT_TRUE(db->compact());
         EXPECT_EQ(db->segment_count(), 1u);
-        EXPECT_EQ(count_segment_files(dir), 1u);  // old files removed
+        EXPECT_EQ(count_segment_files(dir), 1u);
         EXPECT_EQ(db->size(), 600u);
-        EXPECT_FALSE(db->compact());  // nothing left to merge
+        EXPECT_FALSE(db->compact());
         EXPECT_TRUE(finds_itself(*db, 801 - 2, dim));
-        // A compacted-away deleted id may be reused.
+        // An id can be reused after compaction dropped it.
         EXPECT_NO_THROW(db->add(0, vec_for(0, dim)));
     }
     auto db = Database::open(dir, small_segments(dim));
@@ -144,7 +144,7 @@ TEST(Segments, LeftoverFilesFromACrashAreIgnored) {
         for (VectorId i = 0; i < 150; ++i) db->add(i, vec_for(i, dim));
         db->sync();
     }
-    // A crash during a seal can leave a segment file the MANIFEST never named.
+    // Left over from a crash during a seal.
     std::ofstream(dir + "/seg_999.aidx") << "half-written garbage";
     std::ofstream(dir + "/MANIFEST.tmp") << "half-written garbage";
     auto db = Database::open(dir, small_segments(dim));
@@ -153,8 +153,7 @@ TEST(Segments, LeftoverFilesFromACrashAreIgnored) {
     EXPECT_FALSE(fs::exists(dir + "/MANIFEST.tmp"));
 }
 
-// Searches, writes and compaction all at the same time. Run under
-// ThreadSanitizer to prove there are no data races.
+// Run under ThreadSanitizer.
 TEST(Segments, SearchWhileWritingAndCompacting) {
     const std::string dir = fresh_dir("aura_seg_concurrent");
     const std::size_t dim = 16;
@@ -169,7 +168,7 @@ TEST(Segments, SearchWhileWritingAndCompacting) {
     std::atomic<std::size_t> searches{0}, wrong{0};
 
     std::vector<std::thread> threads;
-    for (int w = 0; w < 2; ++w) {  // writers
+    for (int w = 0; w < 2; ++w) {
         threads.emplace_back([&] {
             while (!stop) {
                 const VectorId id = next_id++;
@@ -178,11 +177,11 @@ TEST(Segments, SearchWhileWritingAndCompacting) {
             }
         });
     }
-    for (int r = 0; r < 6; ++r) {  // readers
+    for (int r = 0; r < 6; ++r) {
         threads.emplace_back([&, r] {
             std::mt19937 rng(r);
             while (!stop) {
-                const VectorId id = rng() % 300;  // stable ids, never deleted
+                const VectorId id = rng() % 300;
                 if (!finds_itself(*db, id, dim)) ++wrong;
                 ++searches;
             }
@@ -194,7 +193,7 @@ TEST(Segments, SearchWhileWritingAndCompacting) {
     db->stop_background_compaction();
 
     EXPECT_GT(searches.load(), 100u);
-    EXPECT_LE(wrong.load(), searches.load() / 100);  // HNSW is approximate: allow <=1%
+    EXPECT_LE(wrong.load(), searches.load() / 100);  // HNSW is approximate
     const VectorId written = next_id.load();
     for (VectorId id = 300; id < written; id += 37) {
         const auto r = db->search(vec_for(id, dim), 1, 128);

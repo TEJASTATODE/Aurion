@@ -21,8 +21,7 @@ std::vector<float> random_vector(std::mt19937& rng, std::size_t dim) {
     return v;
 }
 
-// Builds the same data into HNSW and Flat, then measures HNSW recall@k
-// against Flat (the exact answer).
+// HNSW recall@k against exact search.
 double measure_recall(Metric metric, std::size_t n, std::size_t dim, std::size_t ef,
                       std::size_t num_queries = 100, std::size_t k = 10) {
     std::mt19937 rng(123);
@@ -85,8 +84,7 @@ TEST(Hnsw, HighRecallCosine) {
 }
 
 TEST(Hnsw, HighRecallInnerProduct) {
-    // Inner product is harder for graphs (it is not a true distance); a
-    // slightly lower bar is normal.
+    // Inner product is not a metric, so the bar is lower.
     EXPECT_GE(measure_recall(Metric::InnerProduct, 5000, 32, 200), 0.90);
 }
 
@@ -134,7 +132,7 @@ TEST(Hnsw, GraphInvariantsHold) {
                 ASSERT_NE(nb, node) << "self-link at node " << node;
             }
         }
-        // Every node must be reachable: it needs at least one link on layer 0.
+        // Every node needs at least one layer 0 link.
         ASSERT_GT(index.neighbors(static_cast<InternalId>(node), 0).size(), 0u) << node;
     }
 }
@@ -177,13 +175,11 @@ TEST(Hnsw, SearchBatchMatchesSingleSearch) {
     }
 }
 
-// ---------- Parallel build (Step 3B) ----------
-
 namespace {
 
 struct Dataset {
     std::vector<VectorId> ids;
-    std::vector<float> data;  // n * dim, back to back
+    std::vector<float> data;
 };
 
 Dataset make_dataset(std::size_t n, std::size_t dim, unsigned seed) {
@@ -267,7 +263,7 @@ TEST(HnswParallel, DuplicateIdsAddNothing) {
     const std::vector<VectorId> dup_existing{7, 5};
     EXPECT_THROW(index.add_batch(dup_existing, std::vector<float>(8, 0.0f), pool),
                  std::invalid_argument);
-    EXPECT_EQ(index.size(), 1u);  // nothing from either failed batch was added
+    EXPECT_EQ(index.size(), 1u);
 }
 
 TEST(HnswParallel, MixesWithSingleAdds) {
@@ -275,7 +271,6 @@ TEST(HnswParallel, MixesWithSingleAdds) {
     auto d = make_dataset(3000, dim, 21);
     HnswIndex index(dim, Metric::L2);
     ThreadPool pool(4);
-    // First 1000 one by one, the rest in two batches.
     for (std::size_t i = 0; i < 1000; ++i) {
         index.add(d.ids[i], std::span<const float>(d.data).subspan(i * dim, dim));
     }
@@ -294,8 +289,6 @@ TEST(HnswParallel, EmptyBatchIsFine) {
     EXPECT_EQ(index.size(), 0u);
 }
 
-// ---------- Deletes (Step 3C) ----------
-
 TEST(HnswDelete, DeletedVectorsNeverAppearInResults) {
     const std::size_t dim = 16;
     const auto d = make_dataset(3000, dim, 31);
@@ -303,7 +296,6 @@ TEST(HnswDelete, DeletedVectorsNeverAppearInResults) {
     ThreadPool pool(4);
     index.add_batch(d.ids, d.data, pool);
 
-    // Delete every 3rd vector.
     for (std::size_t i = 0; i < d.ids.size(); i += 3) {
         ASSERT_TRUE(index.remove(d.ids[i]));
     }
@@ -324,7 +316,6 @@ TEST(HnswDelete, RecallStaysHighAmongLiveVectors) {
     ThreadPool pool(4);
     index.add_batch(d.ids, d.data, pool);
 
-    // Delete 20%, then compare against an exact search over the live 80%.
     FlatIndex live(dim, Metric::L2);
     for (std::size_t i = 0; i < d.ids.size(); ++i) {
         if (i % 5 == 0) {
@@ -362,14 +353,13 @@ TEST(HnswDelete, RemoveUnknownOrTwiceReturnsFalse) {
 }
 
 TEST(HnswDelete, DeletingTheEntryPointStillWorks) {
-    // The entry point is the first node here (single-node graph grows from it).
     const std::size_t dim = 8;
     const auto d = make_dataset(500, dim, 51);
     HnswIndex index(dim, Metric::L2);
     for (std::size_t i = 0; i < d.ids.size(); ++i) {
         index.add(d.ids[i], std::span<const float>(d.data).subspan(i * dim, dim));
     }
-    for (std::size_t i = 0; i < 250; ++i) index.remove(d.ids[i]);  // first half
+    for (std::size_t i = 0; i < 250; ++i) index.remove(d.ids[i]);
     std::mt19937 rng(3);
     const auto r = index.search(random_vector(rng, dim), 10, 64);
     EXPECT_EQ(r.size(), 10u);

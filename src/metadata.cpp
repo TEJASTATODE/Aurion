@@ -9,8 +9,6 @@
 
 namespace aura {
 
-// ============================== Filter ==============================
-
 Filter Filter::compare(Op op, std::string field, Value v) {
     return Filter(std::make_shared<const Node>(Node{op, std::move(field), {std::move(v)}, {}}));
 }
@@ -39,14 +37,14 @@ Filter Filter::not_(Filter inner) {
 
 namespace {
 
-// <0, 0, >0 like strcmp; nullopt if the two values can't be compared.
+// Like strcmp; nullopt if the values are not comparable.
 std::optional<int> three_way(const Value& a, const Value& b) {
     auto as_number = [](const Value& v) -> std::optional<double> {
         if (const auto* i = std::get_if<std::int64_t>(&v)) return static_cast<double>(*i);
         if (const auto* d = std::get_if<double>(&v)) return *d;
         return std::nullopt;
     };
-    if (const auto* x = std::get_if<std::int64_t>(&a)) {  // exact for big integers
+    if (const auto* x = std::get_if<std::int64_t>(&a)) {  // avoids precision loss for large integers
         if (const auto* y = std::get_if<std::int64_t>(&b)) return (*x > *y) - (*x < *y);
     }
     const auto na = as_number(a), nb = as_number(b);
@@ -99,11 +97,8 @@ bool Filter::matches(const Metadata& m) const {
     }
 }
 
-// ============================== Encoding ==============================
-//
-//   u32 field_count, then per field:
+// u32 field_count, then per field:
 //   u32 name_len | name | u8 type (0 bool, 1 int, 2 double, 3 string) | value
-//   value: bool = u8, int = i64, double = f64, string = u32 len | bytes
 
 namespace {
 
@@ -189,8 +184,7 @@ Metadata decode_metadata(std::string_view bytes) {
     return m;
 }
 
-// ============================== Files ==============================
-//   magic "AURAMETA" | u32 version=1 | u64 count | count x (u64 id | u32 len | encoded) | u32 crc
+// "AURAMETA" | u32 version | u64 count | count x (u64 id | u32 len | encoded) | u32 crc
 
 namespace {
 constexpr std::array<char, 8> kMetaMagic{'A', 'U', 'R', 'A', 'M', 'E', 'T', 'A'};

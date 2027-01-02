@@ -26,16 +26,16 @@ db.search(query, k=10, filter={"price": {"$lt": 100}})   # with metadata filters
   its index against exact search, **learns from your real queries**, and picks
   the cheapest setting that meets your `target_recall`.
 - **Fast.** Hand-written AVX2 kernels and a cache-friendly HNSW graph: recall
-  0.9875 at about 0.2 ms per query on 1M SIFT vectors, about 15–20% more queries
+  0.9866 at about 0.2 ms per query on 1M SIFT vectors, about 15–20% more queries
   per second than hnswlib on the same laptop ([benchmarks](BENCHMARKS.md)).
 - **Light.** SQ8 compression stores vectors in 4× less memory, with exact
   re-ranking. Index files are memory-mapped: a 1M-vector index opens in 0.2 s.
 - **Durable.** A write-ahead log is fsynced before every acknowledged write.
   It survives `kill -9` at any moment (tested), and files are checksummed.
-- **Searches never wait.** Immutable segments mean searches run lock-free
-  while you write, and background compaction cleans up deleted vectors.
+- **Concurrent.** Sealed segments are immutable and read without locks, so
+  searches continue during writes and background compaction.
 - **Smart filters.** It decides by itself between checking matches exactly and
-  a filtered graph search, so selective filters never miss results.
+  a filtered graph search, so very selective filters are answered exactly.
 - **Three ways to use it:** a Python package, a REST server, or Docker.
 
 ## Quick start
@@ -98,6 +98,8 @@ python examples/rag/rag.py ask "how does Aurion survive a crash?"
 python examples/rag/rag.py serve                        # web page on http://localhost:8000
 ```
 
+`examples/rag/nimbus_handbook.md` is a fictional company handbook to try it on.
+
 It finds the passages an LLM needs to answer a question (`--prompt` prints a
 ready-to-send prompt). No model download possible? Add `--embedder hash` for an
 offline toy embedder.
@@ -124,7 +126,7 @@ offline toy embedder.
 ```
 add() → WAL (fsync) → active segment (HNSW in RAM)
                          │ full → compress (SQ8) → seg_N.aidx (mmap) → MANIFEST
-search() → every segment in parallel (sealed ones lock-free) → merge top-k
+search() → each segment in turn (sealed ones without locks) → merge top-k
 background: compaction merges segments, drops deleted vectors
 open(): MANIFEST → map segments → delete leftovers → replay WAL
 ```
@@ -155,12 +157,12 @@ cmake -S . -B build-tsan -G Ninja -DAURA_TSAN=ON && cmake --build build-tsan
 include/aura/   public headers           src/        engine (C++20)
 server/         HTTP server              python/     Python bindings (pybind11)
 tests/          C++ + Python tests       tools/      SIFT evaluation tools
-examples/       quickstart + RAG demo    benchmarks/ micro-benchmarks, hnswlib comparison
+examples/       quickstart, RAG demo     benchmarks/ micro-benchmarks, hnswlib comparison
 ```
 
 ## Status and roadmap
 
-v0.1: single node, fully working and tested. Next:
+v0.2: single node, fully working and tested. Next:
 
 - [ ] ann-benchmarks submission
 - [x] PyPI wheels (`pip install aurion`)

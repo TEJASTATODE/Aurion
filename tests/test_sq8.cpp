@@ -30,7 +30,7 @@ std::vector<float> random_vector(std::mt19937& rng, std::size_t dim) {
     return v;
 }
 
-// Random data in clusters, like real embeddings (pure noise is unrealistically hard).
+// Clustered data: uniform noise is unrealistically hard.
 std::vector<float> clustered_data(std::size_t n, std::size_t dim, unsigned seed) {
     std::mt19937 rng(seed);
     std::normal_distribution<float> center(0.0f, 3.0f);
@@ -74,8 +74,6 @@ double recall(const HnswIndex& index, const std::vector<float>& data, std::size_
 
 }  // namespace
 
-// ---------- Quantizer ----------
-
 TEST(Sq8, EncodeDecodeErrorIsAtMostHalfAStep) {
     const std::size_t dim = 20, pdim = padded_dim(dim), n = 500;
     std::mt19937 rng(1);
@@ -94,14 +92,14 @@ TEST(Sq8, EncodeDecodeErrorIsAtMostHalfAStep) {
         for (std::size_t d = 0; d < dim; ++d) {
             EXPECT_LE(std::abs(back[d] - rows[i * pdim + d]), q.scale()[d] * 0.5f + 1e-5f);
         }
-        for (std::size_t d = dim; d < pdim; ++d) EXPECT_EQ(back[d], 0.0f);  // padding stays 0
+        for (std::size_t d = dim; d < pdim; ++d) EXPECT_EQ(back[d], 0.0f);
     }
 }
 
 TEST(Sq8, ValuesOutsideTheTrainedRangeAreClamped) {
     const std::size_t pdim = 16;
     std::vector<float> rows(2 * pdim, 0.0f);
-    rows[pdim] = 1.0f;  // dimension 0 ranges over [0, 1]
+    rows[pdim] = 1.0f;
     const auto q = Sq8Quantizer::train(rows.data(), 2, pdim, pdim, pdim);
     std::vector<float> big(pdim, 0.0f), small(pdim, 0.0f);
     big[0] = 50.0f;
@@ -157,8 +155,6 @@ TEST(Sq8, ApproximateDistanceIsCloseToExact) {
     }
 }
 
-// ---------- Compressed HNSW ----------
-
 TEST(Sq8Index, CompressedSearchKeepsRecallForEveryMetric) {
     const std::size_t dim = 48;
     const auto data = clustered_data(4000, dim, 4);
@@ -167,9 +163,9 @@ TEST(Sq8Index, CompressedSearchKeepsRecallForEveryMetric) {
         const double before = recall(*index, data, dim, metric, 64);
         index->compress();
         ASSERT_TRUE(index->is_compressed());
-        EXPECT_EQ(index->code_bytes(), 4000 * padded_dim(dim));  // 1 byte per float
+        EXPECT_EQ(index->code_bytes(), 4000 * padded_dim(dim));
         const double after = recall(*index, data, dim, metric, 64);
-        // Compression may cost at most 2 points of recall versus the float index.
+        // Compression may cost at most 2 points of recall.
         EXPECT_GE(after, before - 0.02) << "metric " << static_cast<int>(metric);
         EXPECT_GE(after, 0.80) << "metric " << static_cast<int>(metric);
     }
@@ -184,7 +180,7 @@ TEST(Sq8Index, ReturnedDistancesAreExact) {
     const auto q = random_vector(rng, dim);
     for (const auto& r : index->search(q, 10, 64)) {
         const float* row = data.data() + r.id * dim;
-        EXPECT_NEAR(r.distance, l2_squared(q.data(), row, dim), 1e-3f);  // re-ranked = exact
+        EXPECT_NEAR(r.distance, l2_squared(q.data(), row, dim), 1e-3f);  // re-ranked, so exact
     }
 }
 
@@ -193,7 +189,7 @@ TEST(Sq8Index, AddAndRemoveAfterCompressing) {
     const auto data = clustered_data(1500, dim, 7);
     auto index = build(data, dim, Metric::L2);
     index->compress();
-    // New vectors are encoded with the trained quantizer, even far outside its range.
+    // Out-of-range values are clamped.
     std::vector<float> far(dim, 40.0f);
     index->add(100'000, far);
     EXPECT_EQ(index->code_bytes(), 1501 * padded_dim(dim));
@@ -216,22 +212,19 @@ TEST(Sq8Index, FilterWorksWithCompression) {
     for (const auto& r : results) EXPECT_EQ(r.id % 2, 0u);
 }
 
-// ---------- Format 3 ----------
-
 TEST(Sq8Index, SaveLoadKeepsCodesMemoryMapped) {
     const std::size_t dim = 40;
     const auto data = clustered_data(2000, dim, 10);
     auto index = build(data, dim, Metric::Cosine);
     index->compress();
     const std::string path = temp_path("aura_sq8.aidx");
-    index->save(path);  // format 3 is the default
+    index->save(path);
     for (bool verify : {true, false}) {
         LoadOptions options;
         options.verify_checksum = verify;
         const auto loaded = HnswIndex::load(path, options);
         ASSERT_TRUE(loaded->is_compressed());
         EXPECT_EQ(loaded->code_bytes(), index->code_bytes());
-        // Codes live in the mapped file: the heap holds far less than the original.
         EXPECT_LT(loaded->memory_bytes(), index->memory_bytes() / 4);
         std::mt19937 rng(11);
         for (int t = 0; t < 20; ++t) {
@@ -250,7 +243,7 @@ TEST(Sq8Index, OlderFormatsStillWorkAndRefuseCompressedIndexes) {
     const auto data = clustered_data(500, dim, 12);
     auto index = build(data, dim, Metric::L2);
     const std::string path = temp_path("aura_v2_again.aidx");
-    index->save(path, 2);  // uncompressed index in the old format: fine
+    index->save(path, 2);
     EXPECT_FALSE(HnswIndex::load(path)->is_compressed());
     index->compress();
     EXPECT_THROW(index->save(path, 2), std::invalid_argument);
@@ -265,7 +258,7 @@ TEST(Sq8Index, DamagedSq8SectionIsDetected) {
     index->compress();
     const std::string path = temp_path("aura_sq8_bad.aidx");
     index->save(path);
-    // The codes are the last section: damage a byte just before the trailer.
+    // Just before the trailer: inside the codes.
     const auto size = std::filesystem::file_size(path);
     {
         std::fstream f(path, std::ios::in | std::ios::out | std::ios::binary);
@@ -279,8 +272,6 @@ TEST(Sq8Index, DamagedSq8SectionIsDetected) {
     EXPECT_THROW(HnswIndex::load(path), std::runtime_error);
     std::remove(path.c_str());
 }
-
-// ---------- Database ----------
 
 TEST(Sq8Database, SealedSegmentsAreCompressedAndAccurate) {
     const std::string dir = temp_path("aura_sq8_db");
@@ -299,7 +290,6 @@ TEST(Sq8Database, SealedSegmentsAreCompressedAndAccurate) {
         EXPECT_EQ(db->segment_count(), 3u);
         db->sync();
     }
-    // Every segment file on disk holds SQ8 codes.
     for (const auto& e : std::filesystem::directory_iterator(dir)) {
         if (e.path().extension() == ".aidx") {
             EXPECT_TRUE(HnswIndex::load(e.path().string())->is_compressed()) << e.path();
@@ -311,7 +301,7 @@ TEST(Sq8Database, SealedSegmentsAreCompressedAndAccurate) {
         const auto r = db->search(std::span<const float>(data.data() + i * dim, dim), 1, 64);
         found += !r.empty() && r[0].id == i;
     }
-    EXPECT_GE(found, 118u);  // >= 98% of 120 vectors find themselves
+    EXPECT_GE(found, 118u);
     EXPECT_TRUE(db->compact());
     EXPECT_EQ(db->segment_count(), 1u);
     found = 0;

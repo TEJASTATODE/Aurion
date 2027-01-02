@@ -1,5 +1,3 @@
-# Python package.  Users:  pip install aurion   (then: import aurion)
-# scikit-build-core runs our CMake build and puts the compiled module in the wheel.
 [build-system]
 requires = ["scikit-build-core>=0.8", "pybind11>=2.12"]
 build-backend = "scikit_build_core.build"
@@ -39,7 +37,6 @@ minimum-version = "0.8"
 build-dir = "build-python"
 cmake.build-type = "Release"
 wheel.packages = []
-# keep build folders, data and local environments out of the source package
 sdist.exclude = ["/build*", "/.venv*", "/data", "/data_*", "*.aidx", "/wheelhouse", "/dist", "/.github"]
 
 [tool.scikit-build.cmake.define]
@@ -48,7 +45,6 @@ AURA_BUILD_TESTS = "OFF"
 AURA_BUILD_BENCHMARKS = "OFF"
 AURA_BUILD_SERVER = "OFF"
 
-# Release builds (GitHub Actions runs cibuildwheel, see .github/workflows/release.yml)
 [tool.cibuildwheel]
 build = "cp39-* cp310-* cp311-* cp312-* cp313-*"
 skip = "*-musllinux_* *_i686"

@@ -1,8 +1,5 @@
-// Proves the AVX2 kernels give the same answers as the scalar reference.
-//
-// "Same" means equal within a tiny tolerance: SIMD adds the numbers in a
-// different order, and floating-point addition is not perfectly associative,
-// so the last bits can differ. That is expected and harmless.
+// AVX2 kernels against the scalar reference. Summation order differs, so results
+// are compared with a tolerance.
 
 #include <gtest/gtest.h>
 
@@ -25,7 +22,6 @@ std::vector<float> random_floats(std::mt19937& rng, std::size_t n) {
     return v;
 }
 
-// Relative tolerance, with an absolute floor for results near zero.
 void expect_close(float simd, float reference, std::size_t dim) {
     const float tol = 1e-5f * std::max(1.0f, std::fabs(reference));
     EXPECT_NEAR(simd, reference, tol) << "dim = " << dim;
@@ -42,8 +38,7 @@ protected:
     }
 };
 
-// Every dimension from 1 to 300: covers the 32-wide loop, the 8-wide loop,
-// and the scalar leftover loop, in every combination.
+// Covers the 32-wide, 8-wide and scalar loops in every combination.
 TEST_F(Avx2Test, L2MatchesScalarForAllDims) {
     std::mt19937 rng(1);
     for (std::size_t dim = 1; dim <= 300; ++dim) {
@@ -76,7 +71,7 @@ TEST_F(Avx2Test, CommonEmbeddingSizes) {
     }
 }
 
-// Exact whole-number inputs (like SIFT): both versions must agree exactly.
+// Integer inputs must match exactly.
 TEST_F(Avx2Test, ExactForSmallIntegers) {
     std::mt19937 rng(4);
     std::uniform_int_distribution<int> dist(0, 255);
@@ -92,7 +87,7 @@ TEST_F(Avx2Test, UnalignedPointersWork) {
     std::mt19937 rng(5);
     const auto buf_a = random_floats(rng, 101);
     const auto buf_b = random_floats(rng, 101);
-    // Start one float in: deliberately NOT 32-byte aligned.
+    // Unaligned on purpose.
     expect_close(avx2::l2_squared(buf_a.data() + 1, buf_b.data() + 1, 100),
                  scalar::l2_squared(buf_a.data() + 1, buf_b.data() + 1, 100), 100);
 }

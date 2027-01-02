@@ -12,38 +12,30 @@
 
 namespace aura {
 
-// Owns all vectors of one collection in ONE contiguous, 64-byte-aligned block:
-//
-//   [ row 0 | pad ][ row 1 | pad ][ row 2 | pad ] ...
-//
-// Row i starts at data() + i * padded_dim(). Padding floats are always zero.
-// For Metric::Cosine, rows are normalized on insert.
-//
-// Not thread-safe: concurrent access arrives in Step 5 (segments + snapshots).
+// All vectors of an index in one contiguous, 64-byte-aligned block.
+// Row i starts at i * padded_dim(); padding is zero. Cosine rows are normalized
+// on insert. Not thread-safe.
 class VectorStore {
 public:
     VectorStore(std::size_t dim, Metric metric);
 
-    VectorStore(const VectorStore&) = delete;             // copying GBs by accident = bug
+    VectorStore(const VectorStore&) = delete;
     VectorStore& operator=(const VectorStore&) = delete;
     VectorStore(VectorStore&&) noexcept = default;
     VectorStore& operator=(VectorStore&&) noexcept = default;
     ~VectorStore() = default;
 
-    // Adds a vector. Throws std::invalid_argument on wrong size or duplicate id.
-    // Strong guarantee: if it throws, the store is unchanged.
+    // Throws std::invalid_argument on a wrong size or duplicate id, leaving the
+    // store unchanged.
     InternalId add(VectorId id, std::span<const float> vec);
 
-    // Pre-allocates room for n vectors (avoids repeated growth).
     void reserve(std::size_t n);
 
     std::optional<InternalId> find(VectorId id) const;
 
-    // Zero-copy load (Step 4B): use `rows` (ids.size() rows of padded_dim()
-    // floats, 64-byte aligned, owned by someone else, e.g. a memory-mapped
-    // file) instead of copying them. The store must be empty. The caller must
-    // keep `rows` alive. The first add() afterwards copies everything into
-    // owned memory, then continues as usual.
+    // Uses rows in place (e.g. from a mapped file) instead of copying them.
+    // The store must be empty and rows must outlive it. The first add() copies
+    // everything into owned memory.
     void attach_external(const float* rows, std::span<const VectorId> ids);
     bool is_external() const noexcept { return external_ != nullptr; }
 
@@ -56,8 +48,7 @@ public:
     std::size_t padded_dim() const noexcept { return pdim_; }
     Metric metric() const noexcept { return metric_; }
 
-    // Approximate HEAP bytes used (vectors + ids + id map). Rows that live in
-    // a mapped file are not counted: they belong to the OS page cache.
+    // Approximate heap usage. Mapped rows are not counted.
     std::size_t memory_bytes() const noexcept;
 
 private:

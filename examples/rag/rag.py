@@ -1,4 +1,4 @@
-"""Aurion RAG demo (Step 8B): semantic search over your own documents.
+"""Aurion RAG demo: semantic search over your own documents.
 
     python examples/rag/rag.py ingest docs/ README.md      # chunk, embed, store
     python examples/rag/rag.py ask "how does Aurion survive a crash?"
@@ -33,8 +33,6 @@ import aurion
 DEFAULT_DB = "./rag_db"
 TEXT_SUFFIXES = {".md", ".txt", ".rst"}
 
-
-# ----------------------------------------------------------------- embedders
 
 class FastEmbedder:
     """A real sentence-embedding model (ONNX, CPU). Downloads ~130 MB once."""
@@ -83,8 +81,6 @@ def make_embedder(name: str):
     sys.exit(f"unknown embedder '{name}' (use fastembed or hash)")
 
 
-# ----------------------------------------------------------------- documents
-
 def chunk_text(text: str, max_words: int = 120, overlap: int = 30) -> list[str]:
     """Split into passages of about max_words words, keeping paragraphs whole
     when they fit; consecutive passages overlap so no sentence is cut off from
@@ -117,8 +113,6 @@ def find_files(paths: list[str]) -> list[Path]:
             print(f"skipping {p}: not found", file=sys.stderr)
     return files
 
-
-# ----------------------------------------------------------------- the store
 
 class RagStore:
     """Passages in an Aurion collection: vector = embedding of the passage;
@@ -183,8 +177,6 @@ def build_prompt(question: str, passages: list[dict]) -> str:
     return (f"Answer the question using only these passages. Cite them like [1].\n\n"
             f"{context}\n\nQuestion: {question}\nAnswer:")
 
-
-# ----------------------------------------------------------------- web page
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Aurion RAG demo</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -253,8 +245,6 @@ def serve(store: RagStore, port: int) -> None:
     except KeyboardInterrupt:
         pass
 
-
-# ----------------------------------------------------------------- command line
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Aurion RAG demo")

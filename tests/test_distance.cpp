@@ -10,7 +10,6 @@ using namespace aura;
 TEST(Distance, L2SquaredKnownValue) {
     const std::vector<float> a{1.0f, 2.0f, 3.0f};
     const std::vector<float> b{4.0f, 6.0f, 3.0f};
-    // (1-4)^2 + (2-6)^2 + (3-3)^2 = 9 + 16 + 0 = 25
     EXPECT_FLOAT_EQ(l2_squared(a.data(), b.data(), a.size()), 25.0f);
 }
 
@@ -22,7 +21,6 @@ TEST(Distance, L2OfSameVectorIsZero) {
 TEST(Distance, InnerProductKnownValue) {
     const std::vector<float> a{1.0f, 2.0f, 3.0f};
     const std::vector<float> b{4.0f, -5.0f, 6.0f};
-    // 4 - 10 + 18 = 12
     EXPECT_FLOAT_EQ(inner_product(a.data(), b.data(), a.size()), 12.0f);
 }
 

@@ -1,7 +1,7 @@
 #include "aura/dataset.hpp"
+
 #include <algorithm>
 #include <cmath>
-#include <algorithm>
 #include <fstream>
 #include <stdexcept>
 
@@ -84,8 +84,7 @@ double recall_at_k_with_ties(std::span<const SearchResult> got, float true_kth_d
     if (k == 0) {
         throw std::invalid_argument("recall_at_k_with_ties: need k > 0");
     }
-    // Different kernels (scalar vs SIMD) can round the last digit differently,
-    // so "equal" means equal within 1 part in 100,000.
+    // Kernels may round differently, so compare with a small tolerance.
     const float limit = true_kth_distance + 1e-5f * std::max(1.0f, std::fabs(true_kth_distance));
     std::size_t hits = 0;
     for (std::size_t i = 0; i < std::min(k, got.size()); ++i) {

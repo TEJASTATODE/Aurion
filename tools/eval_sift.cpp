@@ -1,5 +1,4 @@
-// Runs exact search on an ANN benchmark dataset (e.g. SIFT1M) and reports
-// recall, latency, throughput and memory: Aurion's headline numbers.
+// Exact search on an .fvecs dataset: recall, latency, throughput and memory.
 //
 // Usage: eval_sift <base.fvecs> <query.fvecs> <groundtruth.ivecs>
 //                  [num_queries=100] [k=10] [threads=0 (all)]
@@ -57,7 +56,6 @@ int main(int argc, char** argv) {
         std::printf("Built FlatIndex in %.0f ms, memory %.1f MiB\n", ms_since(t0),
                     static_cast<double>(index.memory_bytes()) / (1024.0 * 1024.0));
 
-        // ---- 1. Latency: one query at a time, one thread ----
         std::vector<double> latencies;
         double recall_sum = 0.0;
         double tie_recall_sum = 0.0;
@@ -67,7 +65,7 @@ int main(int argc, char** argv) {
             latencies.push_back(ms_since(start));
 
             recall_sum += aura::recall_at_k(results, truth.row(q), k);
-            // Exact distance of the TRUE k-th neighbor, for the tie-aware check.
+            // True k-th distance, for the tie-aware recall.
             const auto kth_id = static_cast<std::size_t>(truth.row(q)[k - 1]);
             const float kth_dist =
                 aura::scalar::l2_squared(queries.row(q).data(), base.row(kth_id).data(), base.cols);
@@ -82,7 +80,6 @@ int main(int argc, char** argv) {
         for (double l : latencies) total += l;
         const auto nq = static_cast<double>(queries.rows);
 
-        // ---- 2. Throughput: all queries at once, many threads ----
         aura::ThreadPool pool(threads);
         t0 = Clock::now();
         const auto batch = index.search_batch(queries.data, queries.rows, k, pool);

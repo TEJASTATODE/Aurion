@@ -7,15 +7,8 @@
 
 namespace aura {
 
-// A whole file mapped into memory with mmap().
-//
-// The file's bytes appear at data() as if they were already in RAM, but
-// nothing is actually read yet: the operating system loads each 4 KiB page
-// the first time we touch it (a "page fault"), and can drop unused pages
-// again under memory pressure, because it can always re-read them.
-//
-// The mapping is PRIVATE (copy-on-write): writing to mutable_data() changes
-// only this process's copy of that page. The file on disk never changes.
+// Memory-mapped file. The mapping is private (copy-on-write), so writes through
+// mutable_data() never reach the file.
 class MappedFile {
 public:
     static std::shared_ptr<MappedFile> open(const std::string& path);
@@ -28,8 +21,7 @@ public:
     std::size_t size() const noexcept { return size_; }
     const std::string& path() const noexcept { return path_; }
 
-    // Tells the OS how we will access the pages (a hint, never required):
-    // random = don't read ahead (graph walks jump around), sequential = read ahead.
+    // Access-pattern hints for the kernel (madvise).
     void advise_random() const noexcept;
     void advise_sequential() const noexcept;
 
@@ -40,12 +32,8 @@ private:
     std::size_t size_;
 };
 
-// An array that is EITHER a view into a mapped file (zero-copy, after load)
-// OR an ordinary std::vector it owns (after the first growth).
-//
-// Reading and writing existing elements works in both modes. Growing the
-// array (resize/reserve) first copies the mapped data into owned memory,
-// once; from then on it behaves exactly like a std::vector.
+// Either a view into a mapped file or an owned std::vector.
+// Growing a mapped array copies it into owned memory first.
 template <typename T>
 class MappedOrOwned {
 public:

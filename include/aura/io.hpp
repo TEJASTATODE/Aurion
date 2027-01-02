@@ -10,23 +10,15 @@
 
 namespace aura {
 
-// Aurion files store numbers in little-endian order, the native order of
-// x86 and ARM. On a big-endian machine this refuses to compile instead of
-// silently reading garbage.
+// File formats are little-endian.
 static_assert(std::endian::native == std::endian::little, "Aurion files are little-endian");
 
-// CRC-32 checksum (the same one zip and PNG use). Chainable:
-//   crc = crc32_update(0, a, n); crc = crc32_update(crc, b, m);
-// One flipped bit anywhere changes the result, so it detects corruption.
+// CRC-32 (zlib polynomial). Chainable: pass the previous result as crc.
 std::uint32_t crc32_update(std::uint32_t crc, const void* data, std::size_t n) noexcept;
 
-// Writes a file SAFELY:
-//   1. everything goes to "<path>.tmp"
-//   2. commit() flushes it to the disk (fsync) and renames it to <path>
-// A rename is atomic: readers see either the complete old file or the
-// complete new one, never half a file, even if power fails mid-save.
-// If commit() is never called (an error, an exception), the temp file is
-// deleted and the old <path> is untouched.
+// Crash-safe file writer: writes to "<path>.tmp", and commit() fsyncs and
+// renames it over <path>. Without commit() the temp file is removed and the
+// original is untouched.
 class FileWriter {
 public:
     explicit FileWriter(std::string path);
@@ -47,7 +39,7 @@ public:
         write_bytes(values.data(), values.size_bytes());
     }
 
-    std::uint32_t crc() const noexcept { return crc_; }  // of everything written so far
+    std::uint32_t crc() const noexcept { return crc_; }
     std::uint64_t bytes_written() const noexcept { return written_; }
     void commit();
 
@@ -60,8 +52,7 @@ private:
     bool committed_ = false;
 };
 
-// Reads a file written by FileWriter. Every read is checked: a file that
-// ends too early throws instead of returning garbage.
+// Bounds-checked reader: throws if the file ends early.
 class FileReader {
 public:
     explicit FileReader(const std::string& path);
@@ -84,7 +75,7 @@ public:
         read_bytes(out.data(), out.size_bytes());
     }
 
-    std::uint32_t crc() const noexcept { return crc_; }  // of everything read so far
+    std::uint32_t crc() const noexcept { return crc_; }
     std::uint64_t remaining() const noexcept { return size_ - position_; }
     const std::string& path() const noexcept { return path_; }
 

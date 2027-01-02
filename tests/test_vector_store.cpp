@@ -88,6 +88,6 @@ TEST(VectorStore, ReserveAvoidsRegrowth) {
         store.add(i, std::vector<float>(8, 1.0f));
         if (i == 0) first_row_before = store.row(0);
     }
-    EXPECT_EQ(store.row(0), first_row_before);  // never moved
+    EXPECT_EQ(store.row(0), first_row_before);
     EXPECT_GT(store.memory_bytes(), 10000u * 16u * sizeof(float) - 1);
 }

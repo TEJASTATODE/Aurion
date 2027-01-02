@@ -34,7 +34,6 @@ std::vector<float> vec_for(VectorId id, std::size_t dim) {
     return v;
 }
 
-// Every vector gets: category = id % 10, price = (id % 100) / 100.0, tag = "even"/"odd".
 Metadata meta_for(VectorId id) {
     return Metadata{{"category", static_cast<std::int64_t>(id % 10)},
                     {"price", static_cast<double>(id % 100) / 100.0},
@@ -50,7 +49,6 @@ DatabaseOptions options(std::size_t dim) {
     return o;
 }
 
-// The true top-k among vectors that match, by brute force.
 std::vector<VectorId> brute_force(const std::vector<float>& q, std::size_t n, std::size_t dim,
                                   std::size_t k, const Filter& f) {
     std::vector<std::pair<float, VectorId>> all;
@@ -67,15 +65,13 @@ std::vector<VectorId> brute_force(const std::vector<float>& q, std::size_t n, st
 
 }  // namespace
 
-// ---------- Filter logic ----------
-
 TEST(Filter, ComparisonsAndLogic) {
     const Metadata m{{"color", std::string("red")}, {"size", std::int64_t{42}},
                      {"price", 9.5}, {"new", true}};
     EXPECT_TRUE(Filter::eq("color", std::string("red")).matches(m));
     EXPECT_FALSE(Filter::eq("color", std::string("blue")).matches(m));
     EXPECT_TRUE(Filter::ne("color", std::string("blue")).matches(m));
-    EXPECT_TRUE(Filter::eq("size", 42.0).matches(m));  // int vs double: compared as numbers
+    EXPECT_TRUE(Filter::eq("size", 42.0).matches(m));
     EXPECT_TRUE(Filter::lt("price", std::int64_t{10}).matches(m));
     EXPECT_TRUE(Filter::ge("size", std::int64_t{42}).matches(m));
     EXPECT_FALSE(Filter::gt("size", std::int64_t{42}).matches(m));
@@ -84,11 +80,9 @@ TEST(Filter, ComparisonsAndLogic) {
     EXPECT_FALSE(Filter::in("size", {std::int64_t{1}, std::int64_t{2}}).matches(m));
     EXPECT_TRUE(Filter::exists("price").matches(m));
     EXPECT_FALSE(Filter::exists("brand").matches(m));
-    // Missing field or mismatched kinds: no match.
     EXPECT_FALSE(Filter::eq("brand", std::string("x")).matches(m));
     EXPECT_FALSE(Filter::ne("brand", std::string("x")).matches(m));
     EXPECT_FALSE(Filter::lt("color", std::int64_t{5}).matches(m));
-    // And / Or / Not
     const Filter red_and_cheap = Filter::eq("color", std::string("red")) && Filter::lt("price", 5.0);
     EXPECT_FALSE(red_and_cheap.matches(m));
     EXPECT_TRUE((red_and_cheap || Filter::eq("new", true)).matches(m));
@@ -129,7 +123,7 @@ TEST(Filter, WalCarriesMetadata) {
     {
         WalWriter w(path);
         w.append({WalOp::Add, 1, {1.0f, 2.0f}, encode_metadata(meta_for(1))});
-        w.append({WalOp::Add, 2, {3.0f, 4.0f}, {}});  // no metadata: the old record form
+        w.append({WalOp::Add, 2, {3.0f, 4.0f}, {}});
         w.append({WalOp::Remove, 1, {}, {}});
         w.sync();
     }
@@ -144,14 +138,12 @@ TEST(Filter, WalCarriesMetadata) {
     fs::remove(path);
 }
 
-// ---------- Filtered search ----------
-
 TEST(FilteredSearch, SelectiveFilterIsExact) {
     const std::string dir = fresh_dir("aura_filter_exact");
     const std::size_t dim = 16, n = 3000, k = 10;
     auto db = Database::open(dir, options(dim));
     for (VectorId id = 0; id < n; ++id) db->add(id, vec_for(id, dim), meta_for(id));
-    // 1% of vectors match: few enough for the exact plan, which must be perfect.
+    // 1% match: the exact plan must be perfect.
     const Filter f = Filter::eq("category", std::int64_t{3}) && Filter::lt("price", 0.5);
     for (VectorId q = 50'000; q < 50'020; ++q) {
         const auto query = vec_for(q, dim);
@@ -166,7 +158,7 @@ TEST(FilteredSearch, BroadFilterUsesTheGraphAndKeepsRecall) {
     const std::string dir = fresh_dir("aura_filter_graph");
     const std::size_t dim = 16, n = 6000, k = 10;
     auto opts = options(dim);
-    opts.exact_search_limit = 500;  // force the graph plan for this filter (~3000 matches)
+    opts.exact_search_limit = 500;  // forces the graph plan
     auto db = Database::open(dir, opts);
     std::vector<VectorId> ids(n);
     std::vector<float> data;
@@ -194,7 +186,7 @@ TEST(FilteredSearch, BroadFilterUsesTheGraphAndKeepsRecall) {
 TEST(FilteredSearch, VectorsWithoutMetadataNeverMatchAFilter) {
     const std::string dir = fresh_dir("aura_filter_none");
     auto db = Database::open(dir, options(8));
-    db->add(1, vec_for(1, 8));                // no metadata
+    db->add(1, vec_for(1, 8));
     db->add(2, vec_for(2, 8), meta_for(2));
     const Filter f = Filter::not_(Filter::eq("category", std::int64_t{9}));
     const auto r = db->search(vec_for(1, 8), 10, 64, &f);
@@ -203,8 +195,6 @@ TEST(FilteredSearch, VectorsWithoutMetadataNeverMatchAFilter) {
     EXPECT_FALSE(db->get_metadata(1).has_value());
     EXPECT_EQ(db->get_metadata(2), meta_for(2));
 }
-
-// ---------- Durability ----------
 
 TEST(FilteredSearch, MetadataSurvivesRestartSealAndCompaction) {
     const std::string dir = fresh_dir("aura_filter_durable");
@@ -218,9 +208,9 @@ TEST(FilteredSearch, MetadataSurvivesRestartSealAndCompaction) {
         db->sync();
     }
     auto check = [&](Database& db) {
-        EXPECT_FALSE(db.get_metadata(7).has_value());       // deleted
-        EXPECT_EQ(db.get_metadata(17), meta_for(17));       // in a sealed segment
-        EXPECT_EQ(db.get_metadata(1607), meta_for(1607));   // replayed from the WAL
+        EXPECT_FALSE(db.get_metadata(7).has_value());  // deleted
+        EXPECT_EQ(db.get_metadata(17), meta_for(17));  // sealed
+        EXPECT_EQ(db.get_metadata(1607), meta_for(1607));  // replayed
         const auto r = db.search(vec_for(1607, dim), 5, 64, &f);
         ASSERT_FALSE(r.empty());
         EXPECT_EQ(r[0].id, 1607u);
@@ -234,10 +224,10 @@ TEST(FilteredSearch, MetadataSurvivesRestartSealAndCompaction) {
         EXPECT_TRUE(db->compact());
         check(*db);
     }
-    auto db = Database::open(dir, options(dim));  // after compaction, from files only
+    auto db = Database::open(dir, options(dim));
     EXPECT_EQ(db->replayed_on_open(), 0u);
     check(*db);
-    for (const auto& e : fs::directory_iterator(dir)) {  // old .meta files were removed
+    for (const auto& e : fs::directory_iterator(dir)) {
         const auto name = e.path().filename().string();
         if (name.ends_with(".meta")) EXPECT_EQ(name, "seg_4.meta");
     }
@@ -259,11 +249,11 @@ TEST(FilteredSearch, AddBatchIsAllOrNothing) {
     EXPECT_EQ(db->size(), 1u);
 }
 
-// Regression: sealing empties the WAL, so a batch that crosses the seal
-// threshold must not lose the part of the batch logged after the seal.
+// Regression: a batch crossing the seal threshold lost the records logged after
+// the seal.
 TEST(FilteredSearch, BatchAcrossSealPointSurvivesRestart) {
     const std::string dir = fresh_dir("aura_batch_seal");
-    const std::size_t dim = 8, n = 1234;  // seal_threshold 500: 2 seals + 234 in the WAL
+    const std::size_t dim = 8, n = 1234;  // 2 seals + 234 in the WAL
     {
         auto db = Database::open(dir, options(dim));
         std::vector<VectorId> ids(n);
@@ -285,8 +275,7 @@ TEST(FilteredSearch, BatchAcrossSealPointSurvivesRestart) {
     EXPECT_EQ(db->get_metadata(1233), meta_for(1233));
 }
 
-// Writers add vectors with metadata while readers run filtered searches.
-// Run under ThreadSanitizer to prove there are no data races.
+// Run under ThreadSanitizer.
 TEST(FilteredSearch, FilteredSearchWhileWriting) {
     const std::string dir = fresh_dir("aura_filter_concurrent");
     const std::size_t dim = 8;

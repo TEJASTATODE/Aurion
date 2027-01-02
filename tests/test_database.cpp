@@ -24,7 +24,6 @@ std::string fresh_dir(const std::string& name) {
     return d;
 }
 
-// Deterministic vector for an id, so a test can recompute it after a restart.
 std::vector<float> vec_for(VectorId id, std::size_t dim) {
     std::mt19937 rng(static_cast<unsigned>(id * 7919 + 1));
     std::normal_distribution<float> d(0.0f, 1.0f);
@@ -51,7 +50,7 @@ TEST(Database, WritesSurviveReopenWithoutCheckpoint) {
         auto db = Database::open(dir, {dim});
         for (VectorId i = 0; i < 300; ++i) db->add(i, vec_for(i, dim));
         EXPECT_TRUE(db->remove(5));
-    }  // closed WITHOUT checkpoint: only the WAL has the data
+    }  // no checkpoint: only the WAL has the data
     auto db = Database::open(dir, {dim});
     EXPECT_EQ(db->replayed_on_open(), 301u);
     EXPECT_EQ(db->size(), 299u);
@@ -67,18 +66,17 @@ TEST(Database, CheckpointEmptiesWalAndKeepsData) {
         for (VectorId i = 0; i < 200; ++i) db->add(i, vec_for(i, dim));
         db->checkpoint();
         EXPECT_EQ(db->wal_bytes(), 0u);
-        for (VectorId i = 200; i < 250; ++i) db->add(i, vec_for(i, dim));  // after checkpoint
+        for (VectorId i = 200; i < 250; ++i) db->add(i, vec_for(i, dim));
     }
     auto db = Database::open(dir, {dim});
-    EXPECT_EQ(db->replayed_on_open(), 50u);  // only the post-checkpoint writes
+    EXPECT_EQ(db->replayed_on_open(), 50u);
     EXPECT_EQ(db->size(), 250u);
     EXPECT_TRUE(finds_itself(*db, 10, dim));
     EXPECT_TRUE(finds_itself(*db, 240, dim));
 }
 
 TEST(Database, ReplayIsIdempotent) {
-    // Simulate a crash between "snapshot saved" and "WAL emptied": the WAL
-    // still holds records that are already in the snapshot.
+    // Crash between the MANIFEST rename and the WAL reset.
     const std::string dir = fresh_dir("aura_db_idem");
     const std::size_t dim = 8;
     {
@@ -101,9 +99,8 @@ TEST(Database, RejectsBadInput) {
     EXPECT_FALSE(db->remove(99));
 }
 
-// THE durability test: a separate process writes as fast as it can and reports
-// each id AFTER add() returns. We kill it with SIGKILL (no chance to clean up),
-// reopen the database, and check that every reported id is there.
+// A child process reports each id after add() returns and is killed with SIGKILL.
+// Every reported id must be there after reopening.
 TEST(Database, SurvivesKillMinus9) {
     const std::string dir = fresh_dir("aura_db_kill");
     const std::size_t dim = 16;
@@ -118,7 +115,7 @@ TEST(Database, SurvivesKillMinus9) {
         for (VectorId id = 0;; ++id) {
             db->add(id, vec_for(id, dim));
             if (::write(pipe_fd[1], &id, sizeof(id)) != sizeof(id)) ::_exit(1);
-            if (id == 400) db->checkpoint();  // crash may land before OR after a checkpoint
+            if (id == 400) db->checkpoint();
         }
     }
     ::close(pipe_fd[1]);
@@ -136,8 +133,7 @@ TEST(Database, SurvivesKillMinus9) {
     ASSERT_GT(count, 0u) << "child wrote nothing before being killed";
 
     auto db = Database::open(dir, {dim});
-    // Every acknowledged write must be there (one more may exist: written but
-    // killed before it could report).
+    // One more may exist: written, but killed before reporting.
     EXPECT_GE(db->size(), count);
     EXPECT_LE(db->size(), count + 1);
     for (VectorId id = 0; id <= acked; id += std::max<VectorId>(1, acked / 50)) {

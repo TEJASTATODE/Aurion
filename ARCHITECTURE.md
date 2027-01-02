@@ -118,7 +118,7 @@ Implementation choices (`hnsw_index.hpp/.cpp`):
 - **Tombstones.** `remove()` marks a node deleted. Searches still walk through
   it, so the graph stays connected, but never return it.
 
-Measured on SIFT1M (1M × 128, i5-13450HX): recall@10 0.9875 at about
+Measured on SIFT1M (1M × 128, i5-13450HX): recall@10 0.9866 at about
 0.2 ms/query, about 27K queries/s on 16 threads, 15–20% more QPS than hnswlib
 at the same recall. See [BENCHMARKS.md](BENCHMARKS.md).
 

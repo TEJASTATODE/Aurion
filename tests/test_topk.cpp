@@ -16,9 +16,9 @@ TEST(TopK, KeepsTheKSmallestSorted) {
 
     const auto r = top.take_sorted();
     ASSERT_EQ(r.size(), 3u);
-    EXPECT_EQ(r[0].id, 2u);  // 1.0
-    EXPECT_EQ(r[1].id, 5u);  // 2.0
-    EXPECT_EQ(r[2].id, 4u);  // 3.0
+    EXPECT_EQ(r[0].id, 2u);
+    EXPECT_EQ(r[1].id, 5u);
+    EXPECT_EQ(r[2].id, 4u);
 }
 
 TEST(TopK, FewerCandidatesThanK) {
