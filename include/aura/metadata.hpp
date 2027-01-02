@@ -13,18 +13,14 @@
 
 namespace aura {
 
-// Metadata (Step 7A): a few named fields attached to a vector, e.g.
-//   {"category": "shoes", "price": 49.9, "stock": 3, "on_sale": true}
 using Value = std::variant<bool, std::int64_t, double, std::string>;
 using Metadata = std::map<std::string, Value>;
 
-// A condition on metadata, built from small pieces:
+// Immutable filter expression, e.g.
+//   Filter::eq("category", "shoes") && Filter::lt("price", 100.0)
 //
-//   Filter f = Filter::eq("category", "shoes") && Filter::lt("price", 100.0);
-//
-// Rules: a field that is missing never matches (except inside not_()).
-// Numbers compare across types (3 == 3.0). Strings compare by text order.
-// Comparing different kinds (string < number) simply doesn't match.
+// A missing field never matches. Integers and doubles compare by value; other
+// mixed types never match.
 class Filter {
 public:
     enum class Op : std::uint8_t { Eq, Ne, Lt, Le, Gt, Ge, In, Exists, And, Or, Not };
@@ -51,19 +47,18 @@ private:
     struct Node {
         Op op;
         std::string field;
-        std::vector<Value> values;     // 1 value for comparisons, many for In
-        std::vector<Filter> children;  // And, Or, Not
+        std::vector<Value> values;  // more than one only for In
+        std::vector<Filter> children;
     };
     explicit Filter(std::shared_ptr<const Node> node) : node_(std::move(node)) {}
     static Filter compare(Op op, std::string field, Value v);
-    std::shared_ptr<const Node> node_;  // immutable: cheap to copy and share between threads
+    std::shared_ptr<const Node> node_;
 };
 
-// Compact binary form, used by the WAL and the segment metadata files.
+// Binary encoding used by the WAL and .meta files.
 std::string encode_metadata(const Metadata& m);
 Metadata decode_metadata(std::string_view bytes);  // throws std::runtime_error if damaged
 
-// Metadata of many vectors in one crash-safe file ("seg_<n>.meta", next to its segment).
 void save_metadata_file(const std::string& path,
                         const std::vector<std::pair<VectorId, const Metadata*>>& entries);
 std::unordered_map<VectorId, Metadata> load_metadata_file(const std::string& path);

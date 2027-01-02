@@ -10,13 +10,7 @@
 
 namespace aura {
 
-// Exact nearest-neighbor search: compares the query with EVERY stored vector.
-//
-// Always 100% correct, so it is:
-//   1. the ground truth every approximate index (HNSW, ...) is tested against
-//   2. the best choice for small collections (no index to build or maintain)
-//
-// Cost per query: O(n * dim) distance work + O(n log k) for the top-k heap.
+// Exact nearest-neighbour search by full scan. Used as ground truth for HNSW.
 class FlatIndex {
 public:
     FlatIndex(std::size_t dim, Metric metric);
@@ -24,15 +18,11 @@ public:
     void add(VectorId id, std::span<const float> vec);
     void reserve(std::size_t n) { store_.reserve(n); }
 
-    // Returns up to k results, best first. Throws on wrong query dimension.
+    // Up to k results, best first. Throws on a wrong query dimension.
     std::vector<SearchResult> search(std::span<const float> query, std::size_t k) const;
 
-    // Searches many queries at once, spread across the pool's threads.
-    // `queries` holds num_queries vectors back to back (num_queries * dim floats).
-    // Result i is exactly what search(query i, k) would return.
-    //
-    // Thread safety: any number of searches may run at the same time, as long as
-    // no add() runs concurrently. (Safe concurrent writes arrive in Step 5.)
+    // queries holds num_queries vectors back to back.
+    // Concurrent searches are safe; add() must not run at the same time.
     std::vector<std::vector<SearchResult>> search_batch(std::span<const float> queries,
                                                         std::size_t num_queries, std::size_t k,
                                                         ThreadPool& pool) const;
