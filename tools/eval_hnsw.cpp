@@ -1,18 +1,11 @@
-// Builds an HNSW index on an ANN benchmark dataset (e.g. SIFT1M) and prints the
-// recall vs speed trade-off for several values of ef: the "curve" every vector
-// database is judged by.
+// Recall and speed of an HNSW index at several ef values, on an .fvecs dataset.
 //
 // Usage: eval_hnsw <base.fvecs> <query.fvecs> <groundtruth.ivecs>
 //                  [max_base=all] [num_queries=1000] [M=16] [ef_construction=200]
 //                  [build_threads=0 (all)] [index_file] [sq8=0]
 //
-// index_file: if it exists, the index is LOADED from it (no build);
-//             otherwise the index is built and then SAVED to it.
-// sq8=1:      compress the index with SQ8 (Step 6) after building, before saving.
-//             Use a different index_file for compressed and uncompressed runs.
-//
-// Note: the ground truth is only valid for the FULL base set. With max_base,
-// recall is checked against a flat search over the same subset instead.
+// index_file is loaded if it exists, otherwise written after the build.
+// With max_base, ground truth is recomputed for the subset.
 
 #include <algorithm>
 #include <chrono>
@@ -46,7 +39,6 @@ int main(int argc, char** argv) {
         return 1;
     }
     try {
-        // "all" (or nothing) = use the whole base set and its official ground truth.
         const std::size_t max_base = argc > 4 && std::string(argv[4]) != "all"
                                          ? std::stoul(argv[4])
                                          : std::numeric_limits<std::size_t>::max();
@@ -65,7 +57,6 @@ int main(int argc, char** argv) {
         std::printf("Data: %zu base vectors (dim %zu), %zu queries, kernels: %s\n", base.rows,
                     base.cols, queries.rows, aura::distance_kernels().name);
 
-        // Subset of the base: compute our own exact ground truth.
         const bool full_base = max_base == std::numeric_limits<std::size_t>::max();
         if (!full_base) {
             std::printf("Computing exact ground truth for the %zu-vector subset...\n", base.rows);
@@ -81,18 +72,17 @@ int main(int argc, char** argv) {
                     truth.data[q * k + i] = static_cast<std::int32_t>(exact[q][i].id);
         }
 
-        // ---- Load an existing index, or build (and optionally save) one ----
         aura::ThreadPool pool(build_threads);
         std::unique_ptr<aura::HnswIndex> index;
         auto t0 = Clock::now();
         if (!index_file.empty() && std::filesystem::exists(index_file)) {
-            // 1. Fast open: structure checks only, vector pages load lazily.
+            // Structure checks only.
             aura::LoadOptions fast;
             fast.verify_checksum = false;
             (void)aura::HnswIndex::load(index_file, fast);
             std::printf("Opened %s (fast, no checksum) in %.3f s\n", index_file.c_str(),
                         ms_since(t0) / 1000.0);
-            // 2. Safe open: also verifies the CRC-32 of every byte.
+            // With CRC-32 verification.
             t0 = Clock::now();
             index = aura::HnswIndex::load(index_file);
             std::printf("Opened %s (checksum verified) in %.3f s\n", index_file.c_str(),
@@ -141,11 +131,10 @@ int main(int argc, char** argv) {
             }
         }
 
-        // ---- Warm-up: touch the memory once so the first row isn't penalized ----
+        // Warm up the caches.
         for (std::size_t q = 0; q < queries.rows; ++q) (void)index->search(queries.row(q), k, 64);
         (void)index->search_batch(queries.data, queries.rows, k, 64, pool);
 
-        // ---- Recall vs speed for several ef values ----
         std::printf("%6s  %10s  %10s  %10s  %12s  %12s\n", "ef", "recall@10", "p50 (ms)",
                     "p99 (ms)", "QPS 1 thr", "QPS all thr");
         for (std::size_t ef : {10, 16, 32, 64, 128, 256, 512}) {
@@ -164,8 +153,7 @@ int main(int argc, char** argv) {
                 return latencies[static_cast<std::size_t>(f * static_cast<double>(latencies.size() - 1))];
             };
 
-            // Repeat the batch until at least 0.5 s has passed: very short
-            // timings are dominated by noise (thread wake-up, timer resolution).
+            // Repeat for at least 0.5 s to reduce timing noise.
             std::size_t batch_queries = 0;
             t0 = Clock::now();
             do {

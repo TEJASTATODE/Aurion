@@ -1,6 +1,3 @@
-// Micro-benchmarks: how fast are the building blocks?
-// Every optimization in Step 2 is measured against these numbers.
-
 #include <benchmark/benchmark.h>
 
 #include <random>
@@ -19,7 +16,6 @@ std::vector<float> random_floats(std::size_t n, unsigned seed) {
     return v;
 }
 
-// One distance computation: scalar reference vs AVX2 kernel.
 template <aura::DistanceFn Fn>
 void BM_Distance(benchmark::State& state) {
     const auto dim = static_cast<std::size_t>(state.range(0));
@@ -36,7 +32,6 @@ BENCHMARK(BM_Distance<aura::avx2::l2_squared>)->Name("L2/avx2")->Arg(128)->Arg(7
 BENCHMARK(BM_Distance<aura::scalar::inner_product>)->Name("IP/scalar")->Arg(128)->Arg(768);
 BENCHMARK(BM_Distance<aura::avx2::inner_product>)->Name("IP/avx2")->Arg(128)->Arg(768);
 
-// One full exact search: n vectors, dim dimensions, top-10.
 void BM_FlatSearch(benchmark::State& state) {
     const auto n = static_cast<std::size_t>(state.range(0));
     const auto dim = static_cast<std::size_t>(state.range(1));
